@@ -1,0 +1,12 @@
+name: BedWarsEnzo
+version: '0.3'
+main: fr.enzo.bedwars.BedWars
+api-version: '26.1'
+softdepend: [Multiverse-Core, PlaceholderAPI]
+commands:
+  bw:
+    description: BedWars
+    usage: "/bw <join|leave|setlobby|setspawn <equipe>|setbed <equipe>|start|stop>"
+permissions:
+  bedwars.admin:
+    default: op
