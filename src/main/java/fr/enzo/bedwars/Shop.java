@@ -2,6 +2,8 @@ package fr.enzo.bedwars;
 
 import java.util.List;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -30,25 +32,51 @@ final class Shop implements InventoryHolder {
         new Offer(Material.IRON_BOOTS, 1, OR, 12, "Armure en fer (jambes et pieds)"),
         new Offer(Material.DIAMOND_BOOTS, 1, DIAMANT, 6, "Armure en diamant (jambes et pieds)"));
 
-    private final Inventory inventory = Bukkit.createInventory(this, 18, Component.text("Boutique"));
+    // blocs, armes, équipement : une rangée chacun
+    private static final int[] SLOTS = {10, 11, 12, 13, 19, 20, 21, 22, 23, 28, 29, 30};
 
-    Shop() {
+    private final Inventory inventory = Bukkit.createInventory(this, 45,
+            Component.text("✦ Boutique BedWars ✦", NamedTextColor.DARK_BLUE, TextDecoration.BOLD));
+
+    Shop(Player p) {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta paneMeta = pane.getItemMeta();
+        paneMeta.setHideTooltip(true);
+        pane.setItemMeta(paneMeta);
+        for (int i = 0; i < inventory.getSize(); i++) inventory.setItem(i, pane);
+        render(p);
+    }
+
+    private static Component plain(String text, NamedTextColor color) {
+        return Component.text(text, color).decoration(TextDecoration.ITALIC, false);
+    }
+
+    private void render(Player p) {
         for (int i = 0; i < OFFERS.size(); i++) {
             Offer o = OFFERS.get(i);
             ItemStack icon = new ItemStack(o.item(), o.amount());
             ItemMeta meta = icon.getItemMeta();
             String money = o.money() == FER ? "fer" : o.money() == OR ? "or" : "diamant";
-            meta.itemName(Component.text(o.name() + " : " + o.price() + " " + money));
+            NamedTextColor color = o.money() == FER ? NamedTextColor.WHITE
+                    : o.money() == OR ? NamedTextColor.GOLD : NamedTextColor.AQUA;
+            boolean ok = p.getInventory().containsAtLeast(new ItemStack(o.money()), o.price());
+            meta.itemName(plain(o.name(), NamedTextColor.YELLOW));
+            meta.lore(List.of(
+                    plain("Prix : " + o.price() + " " + money, color),
+                    ok ? plain("✔ Clique pour acheter", NamedTextColor.GREEN)
+                       : plain("✘ Pas assez de ressources", NamedTextColor.RED)));
             icon.setItemMeta(meta);
-            inventory.setItem(i, icon);
+            inventory.setItem(SLOTS[i], icon);
         }
     }
 
     @Override public Inventory getInventory() { return inventory; }
 
     void buy(Player p, int slot, Material wool) {
-        if (slot < 0 || slot >= OFFERS.size()) return;
-        Offer o = OFFERS.get(slot);
+        int index = -1;
+        for (int i = 0; i < SLOTS.length; i++) if (SLOTS[i] == slot) index = i;
+        if (index < 0) return;
+        Offer o = OFFERS.get(index);
         PlayerInventory inv = p.getInventory();
         if (!inv.containsAtLeast(new ItemStack(o.money()), o.price())) {
             p.sendMessage(Component.text("[BedWars] Pas assez de ressources."));
@@ -66,5 +94,6 @@ final class Shop implements InventoryHolder {
             inv.addItem(new ItemStack(item, o.amount())).values()
                .forEach(rest -> p.getWorld().dropItem(p.getLocation(), rest));
         }
+        render(p);
     }
 }
