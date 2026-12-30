@@ -8,7 +8,10 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.GameMode;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.entity.Villager;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
@@ -53,6 +56,12 @@ public final class BedWars extends JavaPlugin implements Listener {
     private final List<Villager> villagers = new ArrayList<>();
     private BukkitTask generators;
     private Scoreboard sidebar;
+    private static final String[] GEN_NAMES = {"Fer", "Or", "Diamant"};
+    private static final NamedTextColor[] GEN_COLORS = {NamedTextColor.WHITE, NamedTextColor.GOLD, NamedTextColor.AQUA};
+    private static final int[] DIAMOND_SECONDS = {15, 12, 8}; // niveaux I, II, III (toutes les 5 min)
+    private record Hologram(TextDisplay text, int gen) {}
+    private final List<Hologram> holograms = new ArrayList<>();
+    private final List<ItemDisplay> icons = new ArrayList<>();
     private final Map<UUID, Integer> players = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> kills = new ConcurrentHashMap<>();
     private final Set<UUID> out = ConcurrentHashMap.newKeySet();
@@ -81,6 +90,10 @@ public final class BedWars extends JavaPlugin implements Listener {
         generators = null;
         villagers.forEach(Villager::remove);
         villagers.clear();
+        holograms.forEach(h -> h.text().remove());
+        holograms.clear();
+        icons.forEach(ItemDisplay::remove);
+        icons.clear();
         for (String type : GENS)
             for (Location l : locations("gens." + type)) l.getNearbyEntitiesByType(Item.class, 2).forEach(Item::remove);
         placed.forEach(b -> b.setType(Material.AIR, false));
@@ -263,6 +276,7 @@ public final class BedWars extends JavaPlugin implements Listener {
                 v.setCustomNameVisible(true);
             }));
         createSidebar();
+        spawnHolograms();
         startGenerators();
         broadcast("La partie commence !");
         timeLimit = Bukkit.getScheduler().runTaskLater(this, () -> {
@@ -377,8 +391,9 @@ public final class BedWars extends JavaPlugin implements Listener {
         generators = Bukkit.getScheduler().runTaskTimer(this, () -> {
             second[0]++;
             updateSidebar();
+            updateHolograms(second[0]);
             for (int i = 0; i < GENS.length; i++) {
-                if (second[0] % GEN_SECONDS[i] != 0) continue;
+                if (second[0] % interval(i, second[0]) != 0) continue;
                 for (Location l : locations("gens." + GENS[i])) {
                     Material type = GEN_ITEMS[i];
                     int lying = l.getNearbyEntitiesByType(Item.class, 2).stream()
@@ -388,6 +403,44 @@ public final class BedWars extends JavaPlugin implements Listener {
                 }
             }
         }, 20L, 20L);
+    }
+
+    private static int level(int second) { return 1 + Math.min(2, second / 300); }
+
+    private static int interval(int gen, int second) {
+        return gen == 2 ? DIAMOND_SECONDS[level(second) - 1] : GEN_SECONDS[gen];
+    }
+
+    private void spawnHolograms() {
+        // pas d'hologramme sur le fer : il tombe chaque seconde
+        for (int i = 1; i < GENS.length; i++) {
+            int gen = i;
+            for (Location l : locations("gens." + GENS[i])) {
+                holograms.add(new Hologram(l.getWorld().spawn(l.clone().add(0, 1.8, 0), TextDisplay.class, d -> {
+                    d.setBillboard(Display.Billboard.CENTER);
+                    d.setPersistent(false);
+                }), gen));
+                icons.add(l.getWorld().spawn(l.clone().add(0, 3, 0), ItemDisplay.class, d -> {
+                    d.setItemStack(new ItemStack(GEN_ITEMS[gen]));
+                    d.setBillboard(Display.Billboard.VERTICAL);
+                    d.setPersistent(false);
+                }));
+            }
+        }
+        updateHolograms(0);
+    }
+
+    private void updateHolograms(int second) {
+        for (Hologram h : holograms) {
+            int every = interval(h.gen(), second);
+            Component title = Component.text(GEN_NAMES[h.gen()], GEN_COLORS[h.gen()]);
+            if (h.gen() == 2)
+                title = title.append(Component.text(" - Niveau " + "I".repeat(level(second)), NamedTextColor.YELLOW));
+            h.text().text(title.appendNewline()
+                    .append(Component.text("Dans " + (every - second % every) + " s", NamedTextColor.GREEN))
+                    .appendNewline()
+                    .append(Component.text("Toutes les " + every + " s", NamedTextColor.GRAY)));
+        }
     }
 
     private void giveKit(Player p, int team) {
@@ -408,7 +461,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     public void onShopOpen(PlayerInteractEntityEvent e) {
         if (!e.getRightClicked().getScoreboardTags().contains("bwshop")) return;
         e.setCancelled(true);
-        if (running && players.containsKey(e.getPlayer().getUniqueId())) e.getPlayer().openInventory(new Shop().getInventory());
+        if (running && players.containsKey(e.getPlayer().getUniqueId())) e.getPlayer().openInventory(new Shop(e.getPlayer()).getInventory());
     }
 
     @EventHandler
