@@ -12,7 +12,10 @@ import org.bukkit.entity.Display;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.TextDisplay;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Villager;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
@@ -49,16 +52,18 @@ public final class BedWars extends JavaPlugin implements Listener {
     private static final NamedTextColor[] COLORS = {NamedTextColor.RED, NamedTextColor.BLUE, NamedTextColor.GREEN, NamedTextColor.YELLOW};
     private static final Color[] LEATHER = {Color.RED, Color.BLUE, Color.LIME, Color.YELLOW};
     private static final Material[] WOOLS = {Material.RED_WOOL, Material.BLUE_WOOL, Material.LIME_WOOL, Material.YELLOW_WOOL};
-    private static final String[] GENS = {"fer", "or", "diamant"};
-    private static final Material[] GEN_ITEMS = {Material.IRON_INGOT, Material.GOLD_INGOT, Material.DIAMOND};
-    private static final int[] GEN_SECONDS = {1, 5, 15};
-    private static final int[] GEN_MAX = {48, 16, 4};
+    private static final String[] GENS = {"fer", "or", "diamant", "emeraude"};
+    private static final Material[] GEN_ITEMS = {Material.IRON_INGOT, Material.GOLD_INGOT, Material.DIAMOND, Material.EMERALD};
+    private static final int[] GEN_SECONDS = {1, 5, 15, 60};
+    private static final int[] GEN_MAX = {48, 16, 4, 2};
     private final List<Villager> villagers = new ArrayList<>();
     private BukkitTask generators;
     private Scoreboard sidebar;
-    private static final String[] GEN_NAMES = {"Fer", "Or", "Diamant"};
-    private static final NamedTextColor[] GEN_COLORS = {NamedTextColor.WHITE, NamedTextColor.GOLD, NamedTextColor.AQUA};
+    private static final String[] GEN_NAMES = {"Fer", "Or", "Diamant", "Émeraude"};
+    private static final NamedTextColor[] GEN_COLORS = {NamedTextColor.WHITE, NamedTextColor.GOLD, NamedTextColor.AQUA, NamedTextColor.GREEN};
     private static final int[] DIAMOND_SECONDS = {15, 12, 8}; // niveaux I, II, III (toutes les 5 min)
+    private static final int[] EMERALD_SECONDS = {60, 45, 30};
+    private final int[][] upgrades = new int[4][4]; // [équipe][amélioration]
     private record Hologram(TextDisplay text, int gen) {}
     private final List<Hologram> holograms = new ArrayList<>();
     private final List<ItemDisplay> icons = new ArrayList<>();
@@ -117,8 +122,9 @@ public final class BedWars extends JavaPlugin implements Listener {
                 say(p, "/bw setlobby : définir le lobby");
                 say(p, "/bw setspawn <equipe> : définir un spawn");
                 say(p, "/bw setbed <equipe> : enregistrer le lit visé");
-                say(p, "/bw setgen <fer|or|diamant> : ajouter un générateur ici");
+                say(p, "/bw setgen <fer|or|diamant|emeraude> : ajouter un générateur ici");
                 say(p, "/bw setshop : ajouter un villageois boutique ici");
+                say(p, "/bw setupgrade : ajouter un villageois améliorations ici");
                 say(p, "/bw cleargens, /bw clearshops : tout supprimer");
                 say(p, "/bw start : lancer la partie");
                 say(p, "/bw stop : arrêter la partie");
@@ -126,7 +132,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             return true;
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
-        boolean admin = sub.equals("setlobby") || sub.equals("setspawn") || sub.equals("setbed") || sub.equals("setgen") || sub.equals("setshop") || sub.equals("cleargens") || sub.equals("clearshops") || sub.equals("start") || sub.equals("stop");
+        boolean admin = sub.equals("setlobby") || sub.equals("setspawn") || sub.equals("setbed") || sub.equals("setgen") || sub.equals("setshop") || sub.equals("setupgrade") || sub.equals("cleargens") || sub.equals("clearshops") || sub.equals("start") || sub.equals("stop");
         if (admin && !p.hasPermission("bedwars.admin")) { say(p, "Réservé aux admins."); return true; }
         switch (sub) {
             case "setlobby" -> save(p, "lobby");
@@ -144,12 +150,13 @@ public final class BedWars extends JavaPlugin implements Listener {
             }
             case "setgen" -> {
                 String type = args.length < 2 ? "" : args[1].toLowerCase(Locale.ROOT);
-                if (!Arrays.asList(GENS).contains(type)) say(p, "Usage : /bw setgen <fer|or|diamant>");
+                if (!Arrays.asList(GENS).contains(type)) say(p, "Usage : /bw setgen <fer|or|diamant|emeraude>");
                 else add(p, "gens." + type);
             }
             case "setshop" -> add(p, "boutiques");
+            case "setupgrade" -> add(p, "ameliorations");
             case "cleargens" -> { getConfig().set("gens", null); saveConfig(); say(p, "Générateurs supprimés."); }
-            case "clearshops" -> { getConfig().set("boutiques", null); saveConfig(); say(p, "Boutiques supprimées."); }
+            case "clearshops" -> { getConfig().set("boutiques", null); getConfig().set("ameliorations", null); saveConfig(); say(p, "Boutiques supprimées."); }
             case "join" -> join(p);
             case "leave" -> leave(p);
             case "start" -> { if (running || players.isEmpty()) say(p, "Impossible de lancer."); else start(); }
@@ -164,7 +171,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         boolean admin = sender.hasPermission("bedwars.admin");
         List<String> options = List.of();
         if (args.length == 1)
-            options = admin ? List.of("join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "cleargens", "clearshops", "start", "stop") : List.of("join", "leave");
+            options = admin ? List.of("join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("join", "leave");
         else if (args.length == 2 && admin && (args[0].equalsIgnoreCase("setspawn") || args[0].equalsIgnoreCase("setbed")))
             options = List.of(TEAMS);
         else if (args.length == 2 && admin && args[0].equalsIgnoreCase("setgen"))
@@ -254,6 +261,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         kills.clear();
         out.clear();
         brokenBeds.clear();
+        for (int[] team : upgrades) Arrays.fill(team, 0);
         startedAt = System.currentTimeMillis();
         running = true;
         players.forEach((id, team) -> {
@@ -277,6 +285,16 @@ public final class BedWars extends JavaPlugin implements Listener {
             }));
         createSidebar();
         spawnHolograms();
+        for (Location l : locations("ameliorations"))
+            villagers.add(l.getWorld().spawn(l, Villager.class, v -> {
+                v.setAI(false);
+                v.setInvulnerable(true);
+                v.setSilent(true);
+                v.setPersistent(false);
+                v.addScoreboardTag("bwupgrade");
+                v.customName(Component.text("Améliorations", NamedTextColor.LIGHT_PURPLE));
+                v.setCustomNameVisible(true);
+            }));
         startGenerators();
         broadcast("La partie commence !");
         timeLimit = Bukkit.getScheduler().runTaskLater(this, () -> {
@@ -392,6 +410,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             second[0]++;
             updateSidebar();
             updateHolograms(second[0]);
+            checkTraps();
             for (int i = 0; i < GENS.length; i++) {
                 if (second[0] % interval(i, second[0]) != 0) continue;
                 for (Location l : locations("gens." + GENS[i])) {
@@ -399,7 +418,8 @@ public final class BedWars extends JavaPlugin implements Listener {
                     int lying = l.getNearbyEntitiesByType(Item.class, 2).stream()
                             .filter(it -> it.getItemStack().getType() == type)
                             .mapToInt(it -> it.getItemStack().getAmount()).sum();
-                    if (lying < GEN_MAX[i]) l.getWorld().dropItem(l, new ItemStack(type)).setVelocity(new Vector());
+                    int amount = i < 2 ? 1 + upgrades[teamOf(l)][Upgrades.FORGE] : 1;
+                    if (lying < GEN_MAX[i]) l.getWorld().dropItem(l, new ItemStack(type, amount)).setVelocity(new Vector());
                 }
             }
         }, 20L, 20L);
@@ -408,12 +428,13 @@ public final class BedWars extends JavaPlugin implements Listener {
     private static int level(int second) { return 1 + Math.min(2, second / 300); }
 
     private static int interval(int gen, int second) {
-        return gen == 2 ? DIAMOND_SECONDS[level(second) - 1] : GEN_SECONDS[gen];
+        if (gen == 2) return DIAMOND_SECONDS[level(second) - 1];
+        return gen == 3 ? EMERALD_SECONDS[level(second) - 1] : GEN_SECONDS[gen];
     }
 
     private void spawnHolograms() {
-        // pas d'hologramme sur le fer : il tombe chaque seconde
-        for (int i = 1; i < GENS.length; i++) {
+        // hologrammes seulement sur le diamant et l'émeraude
+        for (int i = 2; i < GENS.length; i++) {
             int gen = i;
             for (Location l : locations("gens." + GENS[i])) {
                 holograms.add(new Hologram(l.getWorld().spawn(l.clone().add(0, 1.8, 0), TextDisplay.class, d -> {
@@ -434,7 +455,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         for (Hologram h : holograms) {
             int every = interval(h.gen(), second);
             Component title = Component.text(GEN_NAMES[h.gen()], GEN_COLORS[h.gen()]);
-            if (h.gen() == 2)
+            if (h.gen() >= 2)
                 title = title.append(Component.text(" - Niveau " + "I".repeat(level(second)), NamedTextColor.YELLOW));
             h.text().text(title.appendNewline()
                     .append(Component.text("Dans " + (every - second % every) + " s", NamedTextColor.GREEN))
@@ -455,6 +476,84 @@ public final class BedWars extends JavaPlugin implements Listener {
             pieces[i].setItemMeta(meta);
         }
         p.getInventory().setArmorContents(pieces);
+        enchant(p, team);
+    }
+
+    private void enchant(Player p, int team) {
+        for (ItemStack item : p.getInventory().getContents()) {
+            if (item == null) continue;
+            String type = item.getType().name();
+            if (upgrades[team][Upgrades.SHARP] > 0 && type.endsWith("_SWORD"))
+                item.addEnchantment(Enchantment.SHARPNESS, 1);
+            if (upgrades[team][Upgrades.PROT] > 0 && (type.endsWith("_HELMET") || type.endsWith("_CHESTPLATE")
+                    || type.endsWith("_LEGGINGS") || type.endsWith("_BOOTS")))
+                item.addEnchantment(Enchantment.PROTECTION, 1);
+        }
+    }
+
+    /** Équipe dont le spawn est le plus proche : à qui appartient un générateur. */
+    private int teamOf(Location l) {
+        int best = 0;
+        double distance = Double.MAX_VALUE;
+        for (int i = 0; i < TEAMS.length; i++) {
+            Location spawn = getConfig().getLocation("spawns." + TEAMS[i]);
+            if (spawn == null || spawn.getWorld() != l.getWorld() || spawn.distanceSquared(l) >= distance) continue;
+            best = i;
+            distance = spawn.distanceSquared(l);
+        }
+        return best;
+    }
+
+    private void checkTraps() {
+        for (int i = 0; i < TEAMS.length; i++) {
+            Location bed = getConfig().getLocation("lits." + TEAMS[i]);
+            if (upgrades[i][Upgrades.TRAP] == 0 || bed == null) continue;
+            for (Map.Entry<UUID, Integer> entry : players.entrySet()) {
+                Player enemy = Bukkit.getPlayer(entry.getKey());
+                if (entry.getValue() == i || enemy == null || enemy.getGameMode() != GameMode.SURVIVAL
+                        || enemy.getWorld() != bed.getWorld() || enemy.getLocation().distanceSquared(bed) > 49) continue;
+                enemy.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 160, 0));
+                enemy.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 160, 1));
+                upgrades[i][Upgrades.TRAP] = 0;
+                tellTeam(i, "Piège déclenché : un ennemi est dans votre base !");
+                break;
+            }
+        }
+    }
+
+    private void tellTeam(int team, String msg) {
+        players.forEach((id, t) -> {
+            Player p = Bukkit.getPlayer(id);
+            if (p != null && t == team) say(p, msg);
+        });
+    }
+
+    @EventHandler
+    public void onUpgradeOpen(PlayerInteractEntityEvent e) {
+        if (!e.getRightClicked().getScoreboardTags().contains("bwupgrade")) return;
+        e.setCancelled(true);
+        Integer team = players.get(e.getPlayer().getUniqueId());
+        if (running && team != null) e.getPlayer().openInventory(new Upgrades(upgrades[team]).getInventory());
+    }
+
+    @EventHandler
+    public void onUpgradeClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof Upgrades menu)) return;
+        e.setCancelled(true);
+        Integer team = players.get(e.getWhoClicked().getUniqueId());
+        if (!running || team == null || !(e.getWhoClicked() instanceof Player p)) return;
+        String bought = menu.buy(p, e.getRawSlot(), upgrades[team]);
+        if (bought == null) return;
+        tellTeam(team, p.getName() + " a acheté : " + bought);
+        players.forEach((id, t) -> {
+            Player mate = Bukkit.getPlayer(id);
+            if (mate != null && t.equals(team)) enchant(mate, team);
+        });
+    }
+
+    @EventHandler
+    public void onUpgradeDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof Upgrades) e.setCancelled(true);
     }
 
     @EventHandler
@@ -469,7 +568,10 @@ public final class BedWars extends JavaPlugin implements Listener {
         if (!(e.getView().getTopInventory().getHolder() instanceof Shop shop)) return;
         e.setCancelled(true);
         Integer team = players.get(e.getWhoClicked().getUniqueId());
-        if (running && team != null && e.getWhoClicked() instanceof Player p) shop.buy(p, e.getRawSlot(), WOOLS[team]);
+        if (running && team != null && e.getWhoClicked() instanceof Player p) {
+            shop.buy(p, e.getRawSlot(), WOOLS[team]);
+            enchant(p, team);
+        }
     }
 
     @EventHandler
