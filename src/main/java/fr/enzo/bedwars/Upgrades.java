@@ -27,7 +27,7 @@ final class Upgrades implements InventoryHolder {
         new Upgrade(Material.COBWEB, "Piège fatigue", "Ralentit le minage d'un intrus", new int[]{1}));
     private static final int[] SLOTS = {11, 12, 13, 14, 15, 29, 31, 33};
 
-    private final Inventory inventory = Bukkit.createInventory(this, 45,
+    private final Inventory inventory = Bukkit.createInventory(this, 54,
             Menu.title("\uF004", Component.text("✦ Améliorations ✦",
                     Menu.textures ? NamedTextColor.LIGHT_PURPLE : NamedTextColor.DARK_PURPLE, TextDecoration.BOLD)));
     private final Player player;
@@ -52,7 +52,7 @@ final class Upgrades implements InventoryHolder {
                             max ? Menu.text("✔ Acheté", NamedTextColor.GREEN)
                                 : Menu.text("Prix : " + u.prices()[levels[i]] + " diamant(s)", NamedTextColor.AQUA))));
         }
-        inventory.setItem(40, Menu.icon(new ItemStack(Material.DIAMOND), Menu.text("Tes diamants : "
+        inventory.setItem(49, Menu.icon(new ItemStack(Material.DIAMOND), Menu.text("Tes diamants : "
                 + Menu.count(player.getInventory(), Material.DIAMOND), NamedTextColor.AQUA), List.of()));
     }
 
