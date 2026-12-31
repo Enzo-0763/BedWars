@@ -8,6 +8,7 @@ import org.bukkit.FireworkEffect;
 import org.bukkit.Sound;
 import org.bukkit.entity.Firework;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.inventory.meta.FireworkMeta;
 import io.papermc.paper.scoreboard.numbers.NumberFormat;
@@ -234,6 +235,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         colored.setAllowFriendlyFire(false);
         colored.addEntry(p.getName());
         p.teleport(lobby);
+        p.setFoodLevel(20);
         broadcast(p.getName() + " rejoint l'équipe " + TEAMS[team]);
         if (countdown == null && players.size() >= getConfig().getInt("joueurs-minimum")) startCountdown();
     }
@@ -772,6 +774,13 @@ public final class BedWars extends JavaPlugin implements Listener {
                     });
                 });
             }, i * 20L);
+    }
+
+    @EventHandler
+    public void onHunger(FoodLevelChangeEvent e) {
+        // la faim ne baisse jamais pendant le BedWars (manger reste possible)
+        if (players.containsKey(e.getEntity().getUniqueId()) && e.getFoodLevel() < e.getEntity().getFoodLevel())
+            e.setCancelled(true);
     }
 
     private static void title(Player p, Component main, Component sub, int millis) {
