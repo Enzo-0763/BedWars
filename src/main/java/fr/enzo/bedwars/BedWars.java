@@ -405,6 +405,17 @@ public final class BedWars extends JavaPlugin implements Listener {
             e.setDropItems(false);
             brokenBeds.add(i);
             broadcast("Le lit " + TEAMS[i] + " a été détruit par " + e.getPlayer().getName() + " !");
+            int broken = i;
+            String breaker = e.getPlayer().getName();
+            players.forEach((id, t) -> {
+                Player p = Bukkit.getPlayer(id);
+                if (p == null) return;
+                boolean mine = t == broken;
+                title(p, mine ? Component.text("TON LIT EST DÉTRUIT !", NamedTextColor.RED)
+                              : Component.text("Lit " + TEAMS[broken] + " détruit !", COLORS[broken]),
+                        Component.text(mine ? "Tu ne réapparaîtras plus" : "par " + breaker, NamedTextColor.GRAY), 3000);
+                p.playSound(p, Sound.ENTITY_ENDER_DRAGON_GROWL, 0.6f, 1f);
+            });
         }
     }
 
@@ -421,7 +432,16 @@ public final class BedWars extends JavaPlugin implements Listener {
         e.getDrops().removeIf(item -> !Arrays.asList(GEN_ITEMS).contains(item.getType()));
         Player killer = dead.getKiller();
         if (killer != null && killer != dead && players.containsKey(killer.getUniqueId()))
+        {
             kills.merge(killer.getUniqueId(), 1, Integer::sum);
+            // les ressources du mort vont directement au tueur
+            for (ItemStack loot : e.getDrops()) {
+                say(killer, "+" + loot.getAmount() + " " + GEN_NAMES[Arrays.asList(GEN_ITEMS).indexOf(loot.getType())]);
+                killer.getInventory().addItem(loot.clone()).values()
+                        .forEach(rest -> killer.getWorld().dropItem(killer.getLocation(), rest));
+            }
+            e.getDrops().clear();
+        }
         if (brokenBeds.contains(team)) {
             out.add(dead.getUniqueId());
             broadcast(dead.getName() + " est éliminé !");
@@ -634,7 +654,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         item.subtract();
         Fireball ball = e.getPlayer().launchProjectile(Fireball.class);
         ball.setIsIncendiary(false);
-        ball.setYield(2);
+        ball.setYield(3.5f);
         ball.addScoreboardTag("bwboom");
     }
 
