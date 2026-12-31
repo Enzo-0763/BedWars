@@ -9,6 +9,9 @@ import org.bukkit.Sound;
 import org.bukkit.entity.Firework;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.entity.Projectile;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.inventory.meta.FireworkMeta;
 import io.papermc.paper.scoreboard.numbers.NumberFormat;
@@ -76,12 +79,14 @@ public final class BedWars extends JavaPlugin implements Listener {
     private Scoreboard sidebar;
     private static final String[] GEN_NAMES = {"Fer", "Or", "Diamant", "Émeraude"};
     private static final NamedTextColor[] GEN_COLORS = {NamedTextColor.WHITE, NamedTextColor.GOLD, NamedTextColor.AQUA, NamedTextColor.GREEN};
-    private static final int[] DIAMOND_SECONDS = {15, 12, 8}; // niveaux I, II, III (toutes les 5 min)
+    private static final int[] DIAMOND_SECONDS = {30, 23, 15}; // niveaux I, II, III (toutes les 5 min)
     private static final int[] EMERALD_SECONDS = {60, 45, 30};
     private final int[][] upgrades = new int[4][Upgrades.COUNT];
     private record Gear(Material boots, int pick, int axe, boolean shears) {}
     private static final Gear NO_GEAR = new Gear(null, -1, -1, false);
     private final Map<UUID, Gear> gear = new HashMap<>(); // [équipe][amélioration]
+    private record Hit(UUID attacker, long time) {}
+    private final Map<UUID, Hit> lastHits = new HashMap<>();
     private record Hologram(TextDisplay text, int gen) {}
     private final List<Hologram> holograms = new ArrayList<>();
     private final List<ItemDisplay> icons = new ArrayList<>();
@@ -306,6 +311,8 @@ public final class BedWars extends JavaPlugin implements Listener {
         out.clear();
         brokenBeds.clear();
         for (int[] team : upgrades) Arrays.fill(team, 0);
+        lastHits.clear();
+        clearItems();
         gear.clear();
         savedBeds.clear();
         for (String name : TEAMS) {
@@ -357,6 +364,7 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     private void stop() {
         boolean played = startedAt > 0;
+        if (played) clearItems();
         cancelCountdown();
         cancelTimeLimit();
         restoreMap();
@@ -426,22 +434,29 @@ public final class BedWars extends JavaPlugin implements Listener {
         if (team == null || startedAt == 0) return;
         // pas d'écran « Réapparaître » : retour automatique
         Bukkit.getScheduler().runTaskLater(this, () -> { if (dead.isOnline() && dead.isDead()) dead.spigot().respawn(); }, 1L);
-        if (!running || out.contains(dead.getUniqueId())) return;
+        e.getDrops().clear(); // le butin est géré par die()
+        if (running && !out.contains(dead.getUniqueId())) die(dead, team);
+    }
+
+    /** Butin, kill et élimination : commun à la mort normale et à la chute dans le vide. */
+    private void die(Player dead, int team) {
         remember(dead);
-        // on ne lâche que les ressources, pas l'équipement
-        e.getDrops().removeIf(item -> !Arrays.asList(GEN_ITEMS).contains(item.getType()));
-        Player killer = dead.getKiller();
-        if (killer != null && killer != dead && players.containsKey(killer.getUniqueId()))
-        {
-            kills.merge(killer.getUniqueId(), 1, Integer::sum);
-            // les ressources du mort vont directement au tueur
-            for (ItemStack loot : e.getDrops()) {
+        Player killer = killerOf(dead);
+        lastHits.remove(dead.getUniqueId());
+        if (killer != null) kills.merge(killer.getUniqueId(), 1, Integer::sum);
+        // les ressources vont au tueur ; sans tueur, elles tombent sur place (sauf dans le vide)
+        for (ItemStack item : dead.getInventory().getContents()) {
+            if (item == null || !Arrays.asList(GEN_ITEMS).contains(item.getType())) continue;
+            ItemStack loot = item.clone();
+            if (killer != null) {
                 say(killer, "+" + loot.getAmount() + " " + GEN_NAMES[Arrays.asList(GEN_ITEMS).indexOf(loot.getType())]);
-                killer.getInventory().addItem(loot.clone()).values()
+                killer.getInventory().addItem(loot).values()
                         .forEach(rest -> killer.getWorld().dropItem(killer.getLocation(), rest));
+            } else if (dead.getLocation().getY() >= voidLevel(team)) {
+                dead.getWorld().dropItem(dead.getLocation(), loot);
             }
-            e.getDrops().clear();
         }
+        dead.getInventory().clear();
         if (brokenBeds.contains(team)) {
             out.add(dead.getUniqueId());
             broadcast(dead.getName() + " est éliminé !");
@@ -449,28 +464,86 @@ public final class BedWars extends JavaPlugin implements Listener {
         }
     }
 
+    /** Le tueur direct, sinon le dernier joueur à avoir frappé dans les 10 secondes. */
+    private Player killerOf(Player dead) {
+        Player killer = dead.getKiller();
+        Hit hit = lastHits.get(dead.getUniqueId());
+        if (killer == null && hit != null && System.currentTimeMillis() - hit.time() < 10_000)
+            killer = Bukkit.getPlayer(hit.attacker());
+        if (killer == null || killer == dead || !players.containsKey(killer.getUniqueId())
+                || out.contains(killer.getUniqueId())) return null;
+        return killer;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onHit(EntityDamageByEntityEvent e) {
+        if (!running || !players.containsKey(e.getEntity().getUniqueId())) return;
+        Object source = e.getDamager() instanceof Projectile shot ? shot.getShooter() : e.getDamager();
+        if (source instanceof Player attacker)
+            lastHits.put(e.getEntity().getUniqueId(), new Hit(attacker.getUniqueId(), System.currentTimeMillis()));
+    }
+
+    private double voidLevel(int team) {
+        Location spawn = getConfig().getLocation("spawns." + TEAMS[team]);
+        return spawn == null ? -100 : spawn.getY() - getConfig().getInt("vide-profondeur", 15);
+    }
+
+    @EventHandler
+    public void onVoid(PlayerMoveEvent e) {
+        Player p = e.getPlayer();
+        Integer team = players.get(p.getUniqueId());
+        if (team == null || startedAt == 0 || p.getGameMode() != GameMode.SURVIVAL || out.contains(p.getUniqueId())
+                || e.getTo().getY() >= voidLevel(team)) return;
+        // pas de mort : direct en spectateur, puis réapparition
+        if (running) {
+            broadcast(p.getName() + " est tombé dans le vide");
+            die(p, team);
+        }
+        Location back = getConfig().getLocation(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
+        p.setFallDistance(0);
+        p.setVelocity(new Vector());
+        p.setFireTicks(0);
+        p.clearActivePotionEffects();
+        p.setHealth(20);
+        // au tick suivant : on ne téléporte pas pendant l'événement de déplacement
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (back != null) p.teleport(back);
+            afterDeath(p, team);
+        });
+        p.setGameMode(GameMode.SPECTATOR);
+    }
+
     @EventHandler
     public void onRespawn(PlayerRespawnEvent e) {
         Player p = e.getPlayer();
         Integer team = players.get(p.getUniqueId());
         if (startedAt == 0 || team == null) return; // vaut aussi pendant la fin de partie
-        boolean dead = out.contains(p.getUniqueId());
-        Location l = getConfig().getLocation(dead ? "lobby" : "spawns." + TEAMS[team]);
+        Location l = getConfig().getLocation(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
         if (l != null) e.setRespawnLocation(l);
+        Bukkit.getScheduler().runTask(this, () -> afterDeath(p, team));
+    }
+
+    /** Éliminé : fantôme. Sinon spectateur, puis retour à la base après 5 s. */
+    private void afterDeath(Player p, int team) {
         long game = startedAt;
-        Bukkit.getScheduler().runTask(this, () -> {
-            if (startedAt != game) return;
-            if (dead) { ghosts.add(p); return; }
-            p.setGameMode(GameMode.SPECTATOR);
-            if (!running) return;
-            title(p, Component.text("Tu es mort", NamedTextColor.RED), Component.text("Réapparition dans 2,5 s", NamedTextColor.GRAY), 2500);
-            Bukkit.getScheduler().runTaskLater(this, () -> {
-                if (startedAt != game || !running || !players.containsKey(p.getUniqueId())) return;
-                p.teleport(getConfig().getLocation("spawns." + TEAMS[team]));
-                p.setGameMode(GameMode.SURVIVAL);
-                giveKit(p, team);
-            }, 50L);
-        });
+        if (game == 0 || !players.containsKey(p.getUniqueId())) return;
+        if (out.contains(p.getUniqueId())) { ghosts.add(p); return; }
+        p.setGameMode(GameMode.SPECTATOR);
+        if (!running) return;
+        title(p, Component.text("Tu es mort", NamedTextColor.RED), Component.text("Réapparition dans 5 s", NamedTextColor.GRAY), 5000);
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (startedAt != game || !running || !players.containsKey(p.getUniqueId())) return;
+            p.teleport(getConfig().getLocation("spawns." + TEAMS[team]));
+            p.setFallDistance(0);
+            p.setGameMode(GameMode.SURVIVAL);
+            giveKit(p, team);
+        }, 100L);
+    }
+
+    /** Supprime les objets au sol du monde de l'arène (restes des parties précédentes). */
+    private void clearItems() {
+        Location lobby = getConfig().getLocation("lobby");
+        if (lobby != null) lobby.getWorld().getEntitiesByClass(Item.class).forEach(Item::remove);
     }
 
     @SuppressWarnings("unchecked")
@@ -867,9 +940,10 @@ public final class BedWars extends JavaPlugin implements Listener {
             // cœurs affichés sous le pseudo, seulement pendant la partie
             case "coeurs" -> {
                 Player target = Bukkit.getPlayer(id);
-                if (!running || target == null || !players.containsKey(id) || out.contains(id)) yield "";
-                double hearts = Math.ceil(target.getHealth() + target.getAbsorptionAmount()) / 2;
-                yield "<red>❤</red> " + (hearts % 1 == 0 ? String.valueOf((int) hearts) : String.valueOf(hearts));
+                if (!running || target == null || !players.containsKey(id) || out.contains(id)
+                        || target.getGameMode() != GameMode.SURVIVAL) yield "";
+                // points de vie sur 20, absorption comprise
+                yield String.valueOf((int) Math.ceil(target.getHealth() + target.getAbsorptionAmount()));
             }
             case "equipe" -> players.containsKey(id) ? TEAMS[players.get(id)] : "-";
             default -> null;
