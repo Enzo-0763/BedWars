@@ -355,6 +355,8 @@ public final class BedWars extends JavaPlugin implements Listener {
         for (Location l : locations("ameliorations"))
             spawnNpc(l, "bwupgrade", Component.text("Améliorations", NamedTextColor.LIGHT_PURPLE),
                     getConfig().getString("skin-ameliorations", "Atrox546"));
+        createSidebar();
+        spawnHolograms();
         startGenerators();
         broadcast("La partie commence !");
         timeLimit = Bukkit.getScheduler().runTaskLater(this, () -> {
