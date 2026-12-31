@@ -864,6 +864,13 @@ public final class BedWars extends JavaPlugin implements Listener {
                 String hex = COLORS[t].asHexString();
                 yield "<" + hex + ">" + TEAMS[t] + "</" + hex + ">";
             }
+            // cœurs affichés sous le pseudo, seulement pendant la partie
+            case "coeurs" -> {
+                Player target = Bukkit.getPlayer(id);
+                if (!running || target == null || !players.containsKey(id) || out.contains(id)) yield "";
+                double hearts = Math.ceil(target.getHealth() + target.getAbsorptionAmount()) / 2;
+                yield "<red>❤</red> " + (hearts % 1 == 0 ? String.valueOf((int) hearts) : String.valueOf(hearts));
+            }
             case "equipe" -> players.containsKey(id) ? TEAMS[players.get(id)] : "-";
             default -> null;
         };
