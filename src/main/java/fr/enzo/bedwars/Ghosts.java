@@ -39,10 +39,13 @@ final class Ghosts implements Listener {
         p.setGameMode(GameMode.ADVENTURE);
         p.setAllowFlight(true);
         p.setFlying(true);
-        p.setInvisible(true);
         p.setInvulnerable(true);
         p.setCollidable(false);
-        Bukkit.getOnlinePlayers().forEach(other -> other.hidePlayer(plugin, p));
+        // les vivants ne voient pas les morts, les morts se voient entre eux
+        Bukkit.getOnlinePlayers().forEach(other -> {
+            if (ghosts.contains(other.getUniqueId())) p.showPlayer(plugin, other);
+            else other.hidePlayer(plugin, p);
+        });
         p.getInventory().clear();
         p.getInventory().setItem(0, Menu.icon(new ItemStack(Material.COMPASS),
                 Menu.text("Regarder les joueurs", NamedTextColor.GREEN), List.of()));
@@ -56,10 +59,12 @@ final class Ghosts implements Listener {
         p.setGameMode(GameMode.SURVIVAL);
         p.setFlying(false);
         p.setAllowFlight(false);
-        p.setInvisible(false);
         p.setInvulnerable(false);
         p.setCollidable(true);
-        Bukkit.getOnlinePlayers().forEach(other -> other.showPlayer(plugin, p));
+        Bukkit.getOnlinePlayers().forEach(other -> {
+            other.showPlayer(plugin, p);
+            if (ghosts.contains(other.getUniqueId())) p.hidePlayer(plugin, other);
+        });
     }
 
     @EventHandler
