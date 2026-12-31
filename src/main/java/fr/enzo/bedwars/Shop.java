@@ -74,7 +74,8 @@ final class Shop implements InventoryHolder {
         new Offer(4, Material.SPLASH_POTION, 1, Money.EMERAUDE, 1, "Potion de saut jetable (45 s)"));
 
     private final Inventory inventory = Bukkit.createInventory(this, 54,
-            Component.text("✦ Boutique BedWars ✦", NamedTextColor.DARK_BLUE, TextDecoration.BOLD));
+            Menu.title("\uF002", Component.text("✦ Boutique BedWars ✦",
+                    Menu.textures ? NamedTextColor.GOLD : NamedTextColor.DARK_BLUE, TextDecoration.BOLD)));
     private final Player player;
     private int tab;
 
@@ -107,7 +108,7 @@ final class Shop implements InventoryHolder {
             inventory.setItem(2 + i, Menu.icon(new ItemStack(TAB_ICONS[i]),
                     Menu.text(TAB_NAMES[i], on ? NamedTextColor.GREEN : NamedTextColor.YELLOW),
                     List.of(Menu.text(on ? "▶ Ouvert" : "Clique pour voir", NamedTextColor.GRAY))));
-            inventory.setItem(11 + i, Menu.pane(on ? Material.LIME_STAINED_GLASS_PANE : Material.GRAY_STAINED_GLASS_PANE));
+            if (on || !Menu.textures) inventory.setItem(11 + i, Menu.pane(on ? Material.LIME_STAINED_GLASS_PANE : Material.GRAY_STAINED_GLASS_PANE));
         }
         for (int slot : SLOTS) inventory.setItem(slot, null);
         List<Offer> offers = visible();
