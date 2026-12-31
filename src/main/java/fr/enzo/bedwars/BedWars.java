@@ -807,6 +807,13 @@ public final class BedWars extends JavaPlugin implements Listener {
                 && players.containsKey(e.getPlayer().getUniqueId()) && !e.getPlayer().isSneaking()) e.setCancelled(true);
     }
 
+    private long duration() { return getConfig().getInt("duree-minutes", 20) * 60L; }
+
+    private void cancelTimeLimit() {
+        if (timeLimit != null) timeLimit.cancel();
+        timeLimit = null;
+    }
+
     String placeholder(UUID id, String key) {
         return switch (key) {
             case "temps" -> {
