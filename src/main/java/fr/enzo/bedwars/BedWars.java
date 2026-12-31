@@ -243,6 +243,8 @@ public final class BedWars extends JavaPlugin implements Listener {
         p.setFoodLevel(20);
         broadcast(p.getName() + " rejoint l'équipe " + TEAMS[team]);
         if (countdown == null && players.size() >= getConfig().getInt("joueurs-minimum")) startCountdown();
+        // tout le monde est là : on raccourcit l'attente
+        if (countdown != null && full()) secondsLeft = Math.min(secondsLeft, getConfig().getInt("compte-a-rebours", 10));
     }
 
     void leave(Player p) {
@@ -274,19 +276,29 @@ public final class BedWars extends JavaPlugin implements Listener {
         if (colored != null && colored.getName().startsWith("bw_")) colored.removeEntry(p.getName());
     }
 
+    private boolean full() {
+        return players.size() >= TEAMS.length * getConfig().getInt("joueurs-par-equipe");
+    }
+
     private void startCountdown() {
-        int[] left = {getConfig().getInt("compte-a-rebours")};
+        secondsLeft = full() ? getConfig().getInt("compte-a-rebours", 10) : getConfig().getInt("attente-joueurs", 60);
         countdown = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            if (left[0] <= 0) start();
-            else {
-                secondsLeft = left[0];
-                NamedTextColor color = left[0] > 5 ? NamedTextColor.GREEN : left[0] > 3 ? NamedTextColor.YELLOW : NamedTextColor.RED;
-                players.keySet().forEach(id -> {
-                    Player p = Bukkit.getPlayer(id);
-                    if (p != null) title(p, Component.text(secondsLeft, color), Component.text("La partie commence...", NamedTextColor.GRAY), 1100);
-                });
-                left[0]--;
+            if (secondsLeft <= 0) {
+                start();
+                return;
             }
+            // à l'écran : les 10 dernières secondes, et toutes les 15 s avant
+            if (secondsLeft <= 10 || secondsLeft % 15 == 0) {
+                NamedTextColor color = secondsLeft > 5 ? NamedTextColor.GREEN
+                        : secondsLeft > 3 ? NamedTextColor.YELLOW : NamedTextColor.RED;
+                Component sub = Component.text(full() ? "La partie commence..."
+                        : "En attente de joueurs : " + players.size(), NamedTextColor.GRAY);
+                for (UUID id : players.keySet()) {
+                    Player p = Bukkit.getPlayer(id);
+                    if (p != null) title(p, Component.text(secondsLeft, color), sub, 1100);
+                }
+            }
+            secondsLeft--;
         }, 0L, 20L);
     }
 
