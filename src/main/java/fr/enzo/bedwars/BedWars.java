@@ -25,7 +25,8 @@ import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.enchantments.Enchantment;
-import org.bukkit.entity.Villager;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
+import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Fireball;
 import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.block.Action;
@@ -73,7 +74,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     private static final Material[] GEN_ITEMS = {Material.IRON_INGOT, Material.GOLD_INGOT, Material.DIAMOND, Material.EMERALD};
     private static final int[] GEN_SECONDS = {1, 5, 15, 60};
     private static final int[] GEN_MAX = {64, 16, 4, 2};
-    private final List<Villager> villagers = new ArrayList<>();
+    private final List<Mannequin> npcs = new ArrayList<>();
     private BukkitTask generators;
     private final Ghosts ghosts = new Ghosts(this);
     private Scoreboard sidebar;
@@ -106,6 +107,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        Menu.textures = getConfig().getBoolean("menus-textures", true);
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(ghosts, this);
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) new Placeholders(this).register();
@@ -120,8 +122,8 @@ public final class BedWars extends JavaPlugin implements Listener {
     private void restoreMap() {
         if (generators != null) generators.cancel();
         generators = null;
-        villagers.forEach(Villager::remove);
-        villagers.clear();
+        npcs.forEach(Mannequin::remove);
+        npcs.clear();
         holograms.forEach(h -> h.text().remove());
         holograms.clear();
         icons.forEach(ItemDisplay::remove);
@@ -345,27 +347,10 @@ public final class BedWars extends JavaPlugin implements Listener {
             giveKit(p, team);
         });
         for (Location l : locations("boutiques"))
-            villagers.add(l.getWorld().spawn(l, Villager.class, v -> {
-                v.setAI(false);
-                v.setInvulnerable(true);
-                v.setSilent(true);
-                v.setPersistent(false);
-                v.addScoreboardTag("bwshop");
-                v.customName(Component.text("Boutique"));
-                v.setCustomNameVisible(true);
-            }));
-        createSidebar();
-        spawnHolograms();
+            spawnNpc(l, "bwshop", Component.text("Boutique", NamedTextColor.GOLD), getConfig().getString("skin-boutique", "Wykzor_"));
         for (Location l : locations("ameliorations"))
-            villagers.add(l.getWorld().spawn(l, Villager.class, v -> {
-                v.setAI(false);
-                v.setInvulnerable(true);
-                v.setSilent(true);
-                v.setPersistent(false);
-                v.addScoreboardTag("bwupgrade");
-                v.customName(Component.text("Améliorations", NamedTextColor.LIGHT_PURPLE));
-                v.setCustomNameVisible(true);
-            }));
+            spawnNpc(l, "bwupgrade", Component.text("Améliorations", NamedTextColor.LIGHT_PURPLE),
+                    getConfig().getString("skin-ameliorations", "Atrox546"));
         startGenerators();
         broadcast("La partie commence !");
         timeLimit = Bukkit.getScheduler().runTaskLater(this, () -> {
@@ -508,7 +493,9 @@ public final class BedWars extends JavaPlugin implements Listener {
                 || e.getTo().getY() >= voidLevel(team)) return;
         // pas de mort : direct en spectateur, puis réapparition
         if (running) {
-            broadcast(p.getName() + " est tombé dans le vide");
+            Player pusher = killerOf(p); // à lire avant die(), qui oublie le dernier coup
+            broadcast(pusher == null ? p.getName() + " est tombé dans le vide"
+                    : p.getName() + " a été poussé dans le vide par " + pusher.getName());
             die(p, team);
         }
         Location back = getConfig().getLocation(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
@@ -569,6 +556,21 @@ public final class BedWars extends JavaPlugin implements Listener {
         getConfig().set(path, list);
         saveConfig();
         say(p, "Ajouté (" + list.size() + ").");
+    }
+
+    /** PNJ avec le skin d'un joueur. */
+    private void spawnNpc(Location l, String tag, Component name, String skin) {
+        npcs.add(l.getWorld().spawn(l, Mannequin.class, npc -> {
+            npc.setProfile(ResolvableProfile.resolvableProfile().name(skin).build());
+            npc.setImmovable(true);
+            npc.setInvulnerable(true);
+            npc.setSilent(true);
+            npc.setPersistent(false);
+            npc.addScoreboardTag(tag);
+            npc.setDescription(null);
+            npc.customName(name);
+            npc.setCustomNameVisible(true);
+        }));
     }
 
     private void startGenerators() {
@@ -827,6 +829,9 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     private void updateSidebar() {
         Objective o = sidebar.getObjective("bw");
+        long second = (System.currentTimeMillis() - startedAt) / 1000;
+        upgradeLine(o, "diamant", "Diamant", NamedTextColor.AQUA, TEAMS.length + 2, second);
+        upgradeLine(o, "emeraude", "Émeraude", NamedTextColor.GREEN, TEAMS.length + 1, second);
         for (int i = 0; i < TEAMS.length; i++) {
             int team = i;
             long alive = players.entrySet().stream().filter(x -> x.getValue() == team && !out.contains(x.getKey())).count();
@@ -835,6 +840,16 @@ public final class BedWars extends JavaPlugin implements Listener {
             line.setScore(TEAMS.length - i);
             line.customName(Component.text(TEAMS[i] + " : ", COLORS[i]).append(Component.text(state, NamedTextColor.WHITE)));
         }
+    }
+
+    private void upgradeLine(Objective o, String key, String name, NamedTextColor color, int position, long second) {
+        int level = level((int) second); // 1 à 3, un palier toutes les 5 min
+        long left = level * 300L - second;
+        String state = level >= 3 ? " III (max)"
+                : String.format(" %s dans %d:%02d", "I".repeat(level + 1), left / 60, left % 60);
+        Score line = o.getScore(key);
+        line.setScore(position);
+        line.customName(Component.text(name, color).append(Component.text(state, NamedTextColor.WHITE)));
     }
 
     private Set<Integer> aliveTeams() {
