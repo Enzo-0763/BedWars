@@ -28,7 +28,8 @@ final class Upgrades implements InventoryHolder {
     private static final int[] SLOTS = {11, 12, 13, 14, 15, 29, 31, 33};
 
     private final Inventory inventory = Bukkit.createInventory(this, 45,
-            Component.text("✦ Améliorations ✦", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD));
+            Menu.title("\uF004", Component.text("✦ Améliorations ✦",
+                    Menu.textures ? NamedTextColor.LIGHT_PURPLE : NamedTextColor.DARK_PURPLE, TextDecoration.BOLD)));
     private final Player player;
     private final int[] levels;
 
