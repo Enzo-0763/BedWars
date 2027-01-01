@@ -8,6 +8,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -155,13 +156,16 @@ final class Shop implements InventoryHolder {
         PlayerInventory inv = player.getInventory();
         if (alreadyHas(inv, o.item())) {
             player.sendMessage(Component.text("[BedWars] Tu as déjà ça, ou mieux."));
+            player.playSound(player, Sound.ENTITY_VILLAGER_NO, 1f, 1f);
             return;
         }
         if (Menu.count(inv, o.money().item) < o.price()) {
             player.sendMessage(Component.text("[BedWars] Pas assez de ressources."));
+            player.playSound(player, Sound.ENTITY_VILLAGER_NO, 1f, 1f);
             return;
         }
         inv.removeItem(new ItemStack(o.money().item, o.price()));
+        player.playSound(player, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
         if (BOOTS.contains(o.item())) {
             inv.setBoots(new ItemStack(o.item()));
             inv.setLeggings(new ItemStack(Material.valueOf(o.item().name().replace("BOOTS", "LEGGINGS"))));
