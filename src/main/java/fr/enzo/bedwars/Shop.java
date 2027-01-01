@@ -155,12 +155,12 @@ final class Shop implements InventoryHolder {
     private void buy(Offer o, Material wool) {
         PlayerInventory inv = player.getInventory();
         if (alreadyHas(inv, o.item())) {
-            player.sendMessage(Component.text("[BedWars] Tu as déjà ça, ou mieux."));
+            BedWars.say(player, "Tu as déjà ça, ou mieux.");
             player.playSound(player, Sound.ENTITY_VILLAGER_NO, 1f, 1f);
             return;
         }
         if (Menu.count(inv, o.money().item) < o.price()) {
-            player.sendMessage(Component.text("[BedWars] Pas assez de ressources."));
+            BedWars.say(player, "Pas assez de ressources.");
             player.playSound(player, Sound.ENTITY_VILLAGER_NO, 1f, 1f);
             return;
         }
