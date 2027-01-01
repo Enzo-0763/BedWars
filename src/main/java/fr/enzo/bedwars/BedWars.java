@@ -54,6 +54,7 @@ import org.bukkit.Material;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.NamespacedKey;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -116,6 +117,9 @@ public final class BedWars extends JavaPlugin implements Listener {
     private BukkitTask countdown;
     private BukkitTask timeLimit;
     private BukkitTask suddenDeath;
+    private String map = "map1"; // map de la partie en cours ou en attente
+    private final Map<UUID, String> editing = new HashMap<>();
+    private final Admin adminMenu = new Admin(this);
     private static final int XP_PER_LEVEL = 200;
     private final Map<UUID, Integer> xp = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> bedsBroken = new HashMap<>();
@@ -129,6 +133,8 @@ public final class BedWars extends JavaPlugin implements Listener {
     public void onEnable() {
         saveDefaultConfig();
         loadXp();
+        migrate();
+        getServer().getPluginManager().registerEvents(adminMenu, this);
         menuKey = new NamespacedKey(this, "menu");
         teamSize = Math.max(1, Math.min(4, getConfig().getInt("joueurs-par-equipe", 1)));
         Menu.textures = getConfig().getBoolean("menus-textures", true);
@@ -198,7 +204,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             return true;
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
-        boolean admin = sub.equals("setlobby") || sub.equals("setspawn") || sub.equals("setbed") || sub.equals("setgen") || sub.equals("setshop") || sub.equals("sethub") || sub.equals("setupgrade") || sub.equals("cleargens") || sub.equals("clearshops") || sub.equals("start") || sub.equals("stop");
+        boolean admin = sub.equals("setlobby") || sub.equals("setspawn") || sub.equals("setbed") || sub.equals("setgen") || sub.equals("setshop") || sub.equals("admin") || sub.equals("map") || sub.equals("mapmode") || sub.equals("mapdelete") || sub.equals("sethub") || sub.equals("setupgrade") || sub.equals("cleargens") || sub.equals("clearshops") || sub.equals("start") || sub.equals("stop");
         if (admin && !p.hasPermission("bedwars.admin")) { say(p, "Réservé aux admins."); return true; }
         switch (sub) {
             case "setlobby" -> save(p, "lobby");
@@ -212,7 +218,7 @@ public final class BedWars extends JavaPlugin implements Listener {
                 Block b = p.getTargetBlockExact(5);
                 if (!Arrays.asList(TEAMS).contains(team) || b == null || !(b.getBlockData() instanceof Bed))
                     say(p, "Vise un lit puis : /bw setbed <" + String.join("|", TEAMS) + ">");
-                else { getConfig().set("lits." + team, b.getLocation()); saveConfig(); say(p, "Lit enregistré : " + team); }
+                else { getConfig().set(edit(p, "lits." + team), b.getLocation()); saveConfig(); say(p, "Lit enregistré : " + team); }
             }
             case "setgen" -> {
                 String type = args.length < 2 ? "" : args[1].toLowerCase(Locale.ROOT);
@@ -221,10 +227,28 @@ public final class BedWars extends JavaPlugin implements Listener {
             }
             case "setshop" -> add(p, "boutiques");
             case "setupgrade" -> add(p, "ameliorations");
-            case "cleargens" -> { getConfig().set("gens", null); saveConfig(); say(p, "Générateurs supprimés."); }
-            case "clearshops" -> { getConfig().set("boutiques", null); getConfig().set("ameliorations", null); saveConfig(); say(p, "Boutiques supprimées."); }
+            case "cleargens" -> { getConfig().set(edit(p, "gens"), null); saveConfig(); say(p, "Générateurs supprimés."); }
+            case "clearshops" -> { getConfig().set(edit(p, "boutiques"), null); getConfig().set(edit(p, "ameliorations"), null); saveConfig(); say(p, "Boutiques supprimées."); }
             case "join" -> join(p);
             case "menu" -> openModes(p);
+            case "admin" -> { if (args.length > 1) editing.remove(p.getUniqueId()); adminMenu.openList(p); }
+            case "map" -> {
+                if (args.length < 2 || !args[1].matches("[A-Za-z0-9_-]+")) { say(p, "Usage : /bw map <nom>"); break; }
+                editing.put(p.getUniqueId(), args[1]);
+                if (!getConfig().contains("maps." + args[1])) { getConfig().set("maps." + args[1] + ".mode", 0); saveConfig(); }
+                say(p, "Tu modifies la map " + args[1] + ".");
+                adminMenu.openMap(p, args[1]);
+            }
+            case "mapmode" -> {
+                getConfig().set(edit(p, "mode"), (getConfig().getInt(edit(p, "mode")) + 1) % 5);
+                saveConfig();
+            }
+            case "mapdelete" -> {
+                if (!players.isEmpty() && editedMap(p).equals(map)) { say(p, "Impossible : cette map est utilisée."); break; }
+                getConfig().set("maps." + editedMap(p), null);
+                saveConfig();
+                editing.remove(p.getUniqueId());
+            }
             case "sethub" -> save(p, "hub");
             case "rejouer" -> { if (players.containsKey(p.getUniqueId())) say(p, "Tu es déjà inscrit."); else join(p); }
             case "hub" -> toHub(p);
@@ -241,7 +265,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         boolean admin = sender.hasPermission("bedwars.admin");
         List<String> options = List.of();
         if (args.length == 1)
-            options = admin ? List.of("menu", "hub", "rejouer", "sethub", "join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("menu", "hub", "rejouer", "join", "leave");
+            options = admin ? List.of("admin", "map", "menu", "hub", "rejouer", "sethub", "join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("menu", "hub", "rejouer", "join", "leave");
         else if (args.length == 2 && admin && (args[0].equalsIgnoreCase("setspawn") || args[0].equalsIgnoreCase("setbed")))
             options = List.of(TEAMS);
         else if (args.length == 2 && admin && args[0].equalsIgnoreCase("setgen"))
@@ -330,10 +354,46 @@ public final class BedWars extends JavaPlugin implements Listener {
         if (!(e.getView().getTopInventory().getHolder() instanceof EndMenu)) return;
         e.setCancelled(true);
         if (!(e.getWhoClicked() instanceof Player p)) return;
-        if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.HUB) return;
+        if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.getConfig().getLocation("hub")) return;
         p.closeInventory();
-        if (e.getRawSlot() == EndMenu.HUB) toHub(p);
+        if (e.getRawSlot() == EndMenu.getConfig().getLocation("hub")) toHub(p);
         else if (!players.containsKey(p.getUniqueId())) join(p);
+    }
+
+    private Location loc(String key) { return getConfig().getLocation("maps." + map + "." + key); }
+
+    String editedMap(Player p) { return editing.getOrDefault(p.getUniqueId(), map); }
+
+    private String edit(Player p, String key) { return "maps." + editedMap(p) + "." + key; }
+
+    /** Choisit au hasard une map prête pour ce mode : tous les joueurs iront sur la même. */
+    private boolean pickMap(int size) {
+        var section = getConfig().getConfigurationSection("maps");
+        if (section == null) return false;
+        List<String> ready = new ArrayList<>();
+        for (String name : section.getKeys(false)) {
+            int mode = section.getInt(name + ".mode");
+            if ((mode == 0 || mode == size) && section.contains(name + ".lobby") && Arrays.stream(TEAMS)
+                    .allMatch(t -> section.contains(name + ".spawns." + t) && section.contains(name + ".lits." + t)))
+                ready.add(name);
+        }
+        if (ready.isEmpty()) return false;
+        map = ready.get((int) (Math.random() * ready.size()));
+        return true;
+    }
+
+    /** Ancienne config à une seule map : elle devient map1, jouable dans tous les modes. */
+    private void migrate() {
+        if (getConfig().isConfigurationSection("maps") || !getConfig().contains("lobby")) return;
+        List<String> roots = List.of("lobby", "spawns", "lits", "gens", "boutiques", "ameliorations");
+        for (String key : getConfig().getKeys(true)) {
+            Object value = getConfig().get(key);
+            if (roots.contains(key.split("\\.")[0]) && !(value instanceof ConfigurationSection))
+                getConfig().set("maps.map1." + key, value);
+        }
+        roots.forEach(root -> getConfig().set(root, null));
+        getConfig().set("maps.map1.mode", 0);
+        saveConfig();
     }
 
     private void openModes(Player p) {
@@ -387,8 +447,9 @@ public final class BedWars extends JavaPlugin implements Listener {
     private void join(Player p) {
         if (running || startedAt > 0) { say(p, "Partie déjà en cours."); return; }
         if (players.containsKey(p.getUniqueId())) { say(p, "Tu es déjà inscrit."); return; }
-        Location lobby = getConfig().getLocation("lobby");
-        if (lobby == null || Arrays.stream(TEAMS).anyMatch(t -> getConfig().getLocation("spawns." + t) == null)) {
+        if (players.isEmpty() && !pickMap(teamSize)) { say(p, "Impossible : aucune map prête pour ce mode."); return; }
+        Location lobby = loc("lobby");
+        if (lobby == null || Arrays.stream(TEAMS).anyMatch(t -> loc("spawns." + t) == null)) {
             say(p, "Arène incomplète : définis le lobby et les 4 spawns."); return;
         }
         int[] sizes = new int[TEAMS.length];
@@ -433,7 +494,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         if (startedAt > 0) {
             p.getInventory().clear();
             p.setGameMode(GameMode.SURVIVAL);
-            Location lobby = getConfig().getLocation("lobby");
+            Location lobby = loc("lobby");
             if (lobby != null) p.teleport(lobby);
             if (running) checkWin();
         }
@@ -484,7 +545,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     }
 
     private boolean bedMissing(String team) {
-        Location l = getConfig().getLocation("lits." + team);
+        Location l = loc("lits." + team);
         return l == null || !(l.getBlock().getBlockData() instanceof Bed);
     }
 
@@ -506,7 +567,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         gear.clear();
         savedBeds.clear();
         for (String name : TEAMS) {
-            Block b = getConfig().getLocation("lits." + name).getBlock();
+            Block b = loc("lits." + name).getBlock();
             Bed bed = (Bed) b.getBlockData();
             savedBeds.add(b.getState());
             savedBeds.add(b.getRelative(bed.getPart() == Bed.Part.FOOT ? bed.getFacing() : bed.getFacing().getOppositeFace()).getState());
@@ -516,7 +577,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         players.forEach((id, team) -> {
             Player p = Bukkit.getPlayer(id);
             if (p == null) return;
-            p.teleport(getConfig().getLocation("spawns." + TEAMS[team]));
+            p.teleport(loc("spawns." + TEAMS[team]));
             p.setGameMode(GameMode.SURVIVAL);
             p.setHealth(20);
             p.setFoodLevel(20);
@@ -546,7 +607,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         restoreMap();
         running = false;
         startedAt = 0;
-        Location lobby = getConfig().getLocation("lobby");
+        Location lobby = loc("lobby");
         players.keySet().forEach(id -> {
             Player p = Bukkit.getPlayer(id);
             if (p == null) return;
@@ -584,7 +645,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             return;
         }
         for (int i = 0; i < TEAMS.length; i++) {
-            Location l = getConfig().getLocation("lits." + TEAMS[i]);
+            Location l = loc("lits." + TEAMS[i]);
             // un lit occupe 2 blocs voisins
             if (l == null || l.getWorld() != b.getWorld() || l.distanceSquared(b.getLocation()) > 1) continue;
             if (i == team) { e.setCancelled(true); say(e.getPlayer(), "C'est ton lit !"); return; }
@@ -669,7 +730,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     }
 
     private double voidLevel(int team) {
-        Location spawn = getConfig().getLocation("spawns." + TEAMS[team]);
+        Location spawn = loc("spawns." + TEAMS[team]);
         return spawn == null ? -100 : spawn.getY() - getConfig().getInt("vide-profondeur", 15);
     }
 
@@ -687,7 +748,7 @@ public final class BedWars extends JavaPlugin implements Listener {
                     : p.getName() + " a été poussé dans le vide par " + pusher.getName());
             die(p, team);
         }
-        Location back = getConfig().getLocation(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
+        Location back = loc(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
         p.setFallDistance(0);
         p.setVelocity(new Vector());
         p.setFireTicks(0);
@@ -706,7 +767,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         Integer team = players.get(p.getUniqueId());
         if (startedAt == 0 || team == null) return; // vaut aussi pendant la fin de partie
-        Location l = getConfig().getLocation(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
+        Location l = loc(out.contains(p.getUniqueId()) ? "lobby" : "spawns." + TEAMS[team]);
         if (l != null) e.setRespawnLocation(l);
         Bukkit.getScheduler().runTask(this, () -> afterDeath(p, team));
     }
@@ -721,7 +782,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         title(p, Component.text("Tu es mort", NamedTextColor.RED), Component.text("Réapparition dans 5 s", NamedTextColor.GRAY), 5000);
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (startedAt != game || !running || !players.containsKey(p.getUniqueId())) return;
-            p.teleport(getConfig().getLocation("spawns." + TEAMS[team]));
+            p.teleport(loc("spawns." + TEAMS[team]));
             p.setFallDistance(0);
             p.setGameMode(GameMode.SURVIVAL);
             giveKit(p, team);
@@ -730,21 +791,23 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     /** Supprime les objets au sol du monde de l'arène (restes des parties précédentes). */
     private void clearItems() {
-        Location lobby = getConfig().getLocation("lobby");
+        Location lobby = loc("lobby");
         if (lobby != null) lobby.getWorld().getEntitiesByClass(Item.class).forEach(Item::remove);
     }
 
     @SuppressWarnings("unchecked")
     private List<Location> locations(String path) {
-        return new ArrayList<>((List<Location>) getConfig().getList(path, new ArrayList<Location>()));
+        return new ArrayList<>((List<Location>) getConfig().getList("maps." + map + "." + path, new ArrayList<Location>()));
     }
 
+    @SuppressWarnings("unchecked")
     private void add(Player p, String path) {
-        List<Location> list = locations(path);
+        String key = edit(p, path);
+        List<Location> list = new ArrayList<>((List<Location>) getConfig().getList(key, new ArrayList<Location>()));
         list.add(p.getLocation());
-        getConfig().set(path, list);
+        getConfig().set(key, list);
         saveConfig();
-        say(p, "Ajouté (" + list.size() + ").");
+        say(p, "Ajouté (" + list.size() + ") sur " + editedMap(p) + ".");
     }
 
     /** PNJ avec le skin d'un joueur. */
@@ -900,7 +963,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         int best = 0;
         double distance = Double.MAX_VALUE;
         for (int i = 0; i < TEAMS.length; i++) {
-            Location spawn = getConfig().getLocation("spawns." + TEAMS[i]);
+            Location spawn = loc("spawns." + TEAMS[i]);
             if (spawn == null || spawn.getWorld() != l.getWorld() || spawn.distanceSquared(l) >= distance) continue;
             best = i;
             distance = spawn.distanceSquared(l);
@@ -910,7 +973,7 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     private void checkTraps() {
         for (int i = 0; i < TEAMS.length; i++) {
-            Location bed = getConfig().getLocation("lits." + TEAMS[i]);
+            Location bed = loc("lits." + TEAMS[i]);
             if (bed == null) continue;
             for (Map.Entry<UUID, Integer> entry : players.entrySet()) {
                 Player p = Bukkit.getPlayer(entry.getKey());
@@ -1266,7 +1329,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     public void onQuit(PlayerQuitEvent e) { leave(e.getPlayer()); }
 
     private void save(Player p, String path) {
-        getConfig().set(path, p.getLocation());
+        getConfig().set(path.equals("hub") ? path : edit(p, path), p.getLocation());
         saveConfig();
         say(p, "Position enregistrée : " + path);
     }
