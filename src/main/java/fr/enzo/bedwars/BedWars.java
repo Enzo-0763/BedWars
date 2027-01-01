@@ -354,7 +354,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         if (!(e.getView().getTopInventory().getHolder() instanceof EndMenu)) return;
         e.setCancelled(true);
         if (!(e.getWhoClicked() instanceof Player p)) return;
-        if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.getConfig().getLocation("hub")) return;
+        if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.HUB) return;
         p.closeInventory();
         if (e.getRawSlot() == EndMenu.getConfig().getLocation("hub")) toHub(p);
         else if (!players.containsKey(p.getUniqueId())) join(p);
