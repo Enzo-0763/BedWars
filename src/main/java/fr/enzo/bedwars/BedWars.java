@@ -976,7 +976,7 @@ public final class BedWars extends JavaPlugin implements Listener {
                     : Component.text(brokenBeds.contains(i) ? "✘ " : "✔ ",
                             brokenBeds.contains(i) ? NamedTextColor.RED : NamedTextColor.GREEN)
                         .append(Component.text(alive, NamedTextColor.WHITE));
-            line(o, "equipe" + i, 4 - i, Component.empty().append(Menu.glyph("\uE004", "▮", COLORS[i]))
+            line(o, "equipe" + i, 4 - i, Component.empty().append(Menu.glyph(String.valueOf((char) (0xE005 + i)), "▮", COLORS[i]) /* un lit par couleur */)
                     .append(Component.text(" " + name + "  ", COLORS[i])).append(state));
         }
         line(o, "fin", 0, separator());
