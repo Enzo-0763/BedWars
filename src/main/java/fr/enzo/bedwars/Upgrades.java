@@ -6,6 +6,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -63,10 +64,12 @@ final class Upgrades implements InventoryHolder {
             int price = ALL.get(i).prices()[levels[i]];
             if (Menu.count(player.getInventory(), Material.DIAMOND) < price) {
                 player.sendMessage(Component.text("[BedWars] Pas assez de diamants."));
+                player.playSound(player, Sound.ENTITY_VILLAGER_NO, 1f, 1f);
                 return null;
             }
             player.getInventory().removeItem(new ItemStack(Material.DIAMOND, price));
             levels[i]++;
+            player.playSound(player, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1f);
             render();
             return ALL.get(i).name();
         }
