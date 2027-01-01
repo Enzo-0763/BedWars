@@ -17,6 +17,7 @@ import org.bukkit.inventory.meta.FireworkMeta;
 import io.papermc.paper.scoreboard.numbers.NumberFormat;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.GameMode;
@@ -45,6 +46,10 @@ import org.bukkit.block.BlockState;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -99,14 +104,19 @@ public final class BedWars extends JavaPlugin implements Listener {
     // shortcut: en mémoire seulement, un crash en pleine partie ne restaure pas la map
     private final Set<Block> placed = new HashSet<>();
     private final List<BlockState> savedBeds = new ArrayList<>();
+    private int teamSize = 1; // mode de la partie en cours ou en attente
+    private NamespacedKey menuKey;
     private BukkitTask countdown;
     private BukkitTask timeLimit;
+    private BukkitTask suddenDeath;
     private volatile int secondsLeft;
     private boolean running;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        menuKey = new NamespacedKey(this, "menu");
+        teamSize = Math.max(1, Math.min(4, getConfig().getInt("joueurs-par-equipe", 1)));
         Menu.textures = getConfig().getBoolean("menus-textures", true);
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(ghosts, this);
@@ -156,7 +166,8 @@ public final class BedWars extends JavaPlugin implements Listener {
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) { say(sender, "Commande à faire en jeu."); return true; }
         if (args.length == 0) {
-            say(p, "/bw join : rejoindre une partie");
+            say(p, "/bw menu : choisir solo, duo, trio ou squad");
+            say(p, "/bw join : rejoindre la partie en attente");
             say(p, "/bw leave : quitter la partie");
             if (p.hasPermission("bedwars.admin")) {
                 say(p, "/bw setlobby : définir le lobby");
@@ -198,6 +209,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             case "cleargens" -> { getConfig().set("gens", null); saveConfig(); say(p, "Générateurs supprimés."); }
             case "clearshops" -> { getConfig().set("boutiques", null); getConfig().set("ameliorations", null); saveConfig(); say(p, "Boutiques supprimées."); }
             case "join" -> join(p);
+            case "menu" -> openModes(p);
             case "leave" -> leave(p);
             case "start" -> { if (running || players.isEmpty()) say(p, "Impossible de lancer."); else start(); }
             case "stop" -> stop();
@@ -211,13 +223,58 @@ public final class BedWars extends JavaPlugin implements Listener {
         boolean admin = sender.hasPermission("bedwars.admin");
         List<String> options = List.of();
         if (args.length == 1)
-            options = admin ? List.of("join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("join", "leave");
+            options = admin ? List.of("menu", "join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("menu", "join", "leave");
         else if (args.length == 2 && admin && (args[0].equalsIgnoreCase("setspawn") || args[0].equalsIgnoreCase("setbed")))
             options = List.of(TEAMS);
         else if (args.length == 2 && admin && args[0].equalsIgnoreCase("setgen"))
             options = List.of(GENS);
         String typed = args[args.length - 1].toLowerCase(Locale.ROOT);
         return options.stream().filter(o -> o.startsWith(typed)).toList();
+    }
+
+    private void openModes(Player p) {
+        if (players.containsKey(p.getUniqueId())) { say(p, "Tu es déjà inscrit (/bw leave pour changer)."); return; }
+        p.openInventory(new Modes(teamSize, players.size(), startedAt > 0).getInventory());
+    }
+
+    private void giveCompass(Player p) {
+        for (ItemStack item : p.getInventory().getContents())
+            if (isCompass(item)) return;
+        ItemStack compass = new ItemStack(Material.COMPASS);
+        ItemMeta meta = compass.getItemMeta();
+        meta.itemName(Component.text("Jouer au BedWars", NamedTextColor.GOLD));
+        meta.getPersistentDataContainer().set(menuKey, PersistentDataType.BOOLEAN, true);
+        compass.setItemMeta(meta);
+        p.getInventory().addItem(compass);
+    }
+
+    private boolean isCompass(ItemStack item) {
+        return item != null && item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(menuKey);
+    }
+
+    @EventHandler
+    public void onJoinServer(PlayerJoinEvent e) { giveCompass(e.getPlayer()); }
+
+    @EventHandler
+    public void onCompass(PlayerInteractEvent e) {
+        if (!e.getAction().isRightClick() || !isCompass(e.getItem())) return;
+        e.setCancelled(true);
+        openModes(e.getPlayer());
+    }
+
+    @EventHandler
+    public void onModeClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof Modes)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        for (int i = 0; i < Modes.SLOTS.length; i++) {
+            if (e.getRawSlot() != Modes.SLOTS[i]) continue;
+            p.closeInventory();
+            // le premier inscrit choisit le mode
+            if (players.isEmpty() && startedAt == 0) teamSize = i + 1;
+            if (teamSize == i + 1) join(p);
+            else say(p, "Une partie " + Modes.NAMES[teamSize - 1] + " est déjà ouverte.");
+        }
     }
 
     private void join(Player p) {
@@ -232,7 +289,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         // ordre mélangé : l'équipe est tirée au hasard parmi les moins remplies
         List<Integer> order = new ArrayList<>(List.of(0, 1, 2, 3));
         Collections.shuffle(order);
-        int picked = Teams.pick(order.stream().mapToInt(i -> sizes[i]).toArray(), getConfig().getInt("joueurs-par-equipe"));
+        int picked = Teams.pick(order.stream().mapToInt(i -> sizes[i]).toArray(), teamSize);
         int team = picked < 0 ? -1 : order.get(picked);
         if (team < 0) { say(p, "Partie pleine."); return; }
         players.put(p.getUniqueId(), team);
@@ -260,6 +317,8 @@ public final class BedWars extends JavaPlugin implements Listener {
         ghosts.remove(p);
         p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
         say(p, "Tu as quitté la partie.");
+        // la boussole revient après l'éventuel vidage de l'inventaire
+        Bukkit.getScheduler().runTask(this, () -> { if (p.isOnline() && !players.containsKey(p.getUniqueId())) giveCompass(p); });
         out.remove(p.getUniqueId());
         kills.remove(p.getUniqueId());
         if (startedAt > 0) {
@@ -283,7 +342,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     }
 
     private boolean full() {
-        return players.size() >= TEAMS.length * getConfig().getInt("joueurs-par-equipe");
+        return players.size() >= TEAMS.length * teamSize;
     }
 
     private void startCountdown() {
@@ -359,10 +418,8 @@ public final class BedWars extends JavaPlugin implements Listener {
         spawnHolograms();
         startGenerators();
         broadcast("La partie commence !");
-        timeLimit = Bukkit.getScheduler().runTaskLater(this, () -> {
-            broadcast("Temps écoulé : égalité !");
-            stop();
-        }, duration() * 20L);
+        suddenDeath = Bukkit.getScheduler().runTaskLater(this, this::destroyBeds, suddenDeathAt() * 20L);
+        timeLimit = Bukkit.getScheduler().runTaskLater(this, this::timeUp, duration() * 20L);
     }
 
     private void stop() {
@@ -384,6 +441,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             p.setGameMode(GameMode.SURVIVAL);
             if (lobby != null) p.teleport(lobby);
             say(p, "Partie terminée.");
+            giveCompass(p);
         });
         players.clear();
         kills.clear();
@@ -493,6 +551,7 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onVoid(PlayerMoveEvent e) {
+        if (e.getTo().getY() >= e.getFrom().getY()) return; // seulement en descente
         Player p = e.getPlayer();
         Integer team = players.get(p.getUniqueId());
         if (team == null || startedAt == 0 || p.getGameMode() != GameMode.SURVIVAL || out.contains(p.getUniqueId())
@@ -600,11 +659,17 @@ public final class BedWars extends JavaPlugin implements Listener {
         }, 20L, 20L);
     }
 
-    private static int level(int second) { return 1 + Math.min(2, second / 300); }
+    // secondes où le diamant (2) puis l'émeraude (3) montent de niveau : jamais en même temps
+    private static final int[][] LEVEL_UPS = {{240, 600}, {360, 720}};
+
+    private static int level(int gen, int second) {
+        if (gen < 2) return 1;
+        return 1 + (second >= LEVEL_UPS[gen - 2][0] ? 1 : 0) + (second >= LEVEL_UPS[gen - 2][1] ? 1 : 0);
+    }
 
     private static int interval(int gen, int second) {
-        if (gen == 2) return DIAMOND_SECONDS[level(second) - 1];
-        return gen == 3 ? EMERALD_SECONDS[level(second) - 1] : GEN_SECONDS[gen];
+        if (gen == 2) return DIAMOND_SECONDS[level(2, second) - 1];
+        return gen == 3 ? EMERALD_SECONDS[level(3, second) - 1] : GEN_SECONDS[gen];
     }
 
     private void spawnHolograms() {
@@ -631,7 +696,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             int every = interval(h.gen(), second);
             Component title = Component.text(GEN_NAMES[h.gen()], GEN_COLORS[h.gen()]);
             if (h.gen() >= 2)
-                title = title.append(Component.text(" - Niveau " + "I".repeat(level(second)), NamedTextColor.YELLOW));
+                title = title.append(Component.text(" - Niveau " + "I".repeat(level(h.gen(), second)), NamedTextColor.YELLOW));
             h.text().text(title.appendNewline()
                     .append(Component.text("Dans " + (every - second % every) + " s", NamedTextColor.GREEN))
                     .appendNewline()
@@ -817,7 +882,7 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     private void createSidebar() {
         sidebar = Bukkit.getScoreboardManager().getNewScoreboard();
-        Objective o = sidebar.registerNewObjective("bw", Criteria.DUMMY, Component.text("BedWars", NamedTextColor.GOLD));
+        Objective o = sidebar.registerNewObjective("bw", Criteria.DUMMY, Component.text("⚔ BED WARS ⚔", NamedTextColor.GOLD, TextDecoration.BOLD));
         o.setDisplaySlot(DisplaySlot.SIDEBAR);
         o.numberFormat(NumberFormat.blank());
         // les couleurs des pseudos doivent aussi exister sur ce scoreboard
@@ -835,27 +900,53 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     private void updateSidebar() {
         Objective o = sidebar.getObjective("bw");
-        long second = (System.currentTimeMillis() - startedAt) / 1000;
-        upgradeLine(o, "diamant", "Diamant", NamedTextColor.AQUA, TEAMS.length + 2, second);
-        upgradeLine(o, "emeraude", "Émeraude", NamedTextColor.GREEN, TEAMS.length + 1, second);
+        int second = (int) ((System.currentTimeMillis() - startedAt) / 1000);
+        long left = Math.max(0, duration() - second);
+        line(o, "haut", 12, separator());
+        long beforeBeds = suddenDeathAt() - second;
+        line(o, "lits", 10, beforeBeds > 0
+                ? Component.text("Lits détruits dans " + clock(beforeBeds), NamedTextColor.RED)
+                : Component.text("MORT SUBITE", NamedTextColor.DARK_RED, TextDecoration.BOLD));
+        line(o, "temps", 11, Component.empty().append(Menu.glyph("\uE003", "⌚", NamedTextColor.YELLOW))
+                .append(Component.text(" Temps ", NamedTextColor.GRAY)).append(Component.text(clock(left), NamedTextColor.WHITE)));
+        line(o, "milieu", 9, separator());
+        line(o, "diamant", 8, generatorLine(2, "\uE001", "Diamant", NamedTextColor.AQUA, second));
+        line(o, "emeraude", 7, generatorLine(3, "\uE002", "Émeraude", NamedTextColor.GREEN, second));
+        line(o, "bas", 6, separator());
+        line(o, "titre", 5, Component.text("Équipes", NamedTextColor.GOLD, TextDecoration.BOLD));
         for (int i = 0; i < TEAMS.length; i++) {
             int team = i;
             long alive = players.entrySet().stream().filter(x -> x.getValue() == team && !out.contains(x.getKey())).count();
-            String state = alive == 0 ? "éliminée" : (brokenBeds.contains(i) ? "✘ lit" : "✔ lit") + " (" + alive + ")";
-            Score line = o.getScore("ligne" + i);
-            line.setScore(TEAMS.length - i);
-            line.customName(Component.text(TEAMS[i] + " : ", COLORS[i]).append(Component.text(state, NamedTextColor.WHITE)));
+            String name = Character.toUpperCase(TEAMS[i].charAt(0)) + TEAMS[i].substring(1);
+            Component state = alive == 0 ? Component.text("éliminée", NamedTextColor.DARK_GRAY)
+                    : Component.text(brokenBeds.contains(i) ? "✘ " : "✔ ",
+                            brokenBeds.contains(i) ? NamedTextColor.RED : NamedTextColor.GREEN)
+                        .append(Component.text(alive, NamedTextColor.WHITE));
+            line(o, "equipe" + i, 4 - i, Component.empty().append(Menu.glyph("\uE004", "▮", COLORS[i]))
+                    .append(Component.text(" " + name + "  ", COLORS[i])).append(state));
         }
+        line(o, "fin", 0, separator());
     }
 
-    private void upgradeLine(Objective o, String key, String name, NamedTextColor color, int position, long second) {
-        int level = level((int) second); // 1 à 3, un palier toutes les 5 min
-        long left = level * 300L - second;
-        String state = level >= 3 ? " III (max)"
-                : String.format(" %s dans %d:%02d", "I".repeat(level + 1), left / 60, left % 60);
-        Score line = o.getScore(key);
-        line.setScore(position);
-        line.customName(Component.text(name, color).append(Component.text(state, NamedTextColor.WHITE)));
+    private Component generatorLine(int gen, String texture, String name, NamedTextColor color, int second) {
+        int level = level(gen, second);
+        String next = level >= 3 ? "max" : "I".repeat(level + 1) + " dans " + clock(LEVEL_UPS[gen - 2][level - 1] - second);
+        return Component.empty().append(Menu.glyph(texture, "◆", color))
+                .append(Component.text(" " + name + " " + "I".repeat(level), color))
+                .append(Component.text(" - ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(next, NamedTextColor.WHITE));
+    }
+
+    private static String clock(long seconds) { return String.format("%d:%02d", seconds / 60, seconds % 60); }
+
+    private static Component separator() {
+        return Component.text("                         ", NamedTextColor.DARK_GRAY, TextDecoration.STRIKETHROUGH);
+    }
+
+    private static void line(Objective o, String key, int position, Component text) {
+        Score score = o.getScore(key);
+        score.setScore(position);
+        score.customName(text);
     }
 
     private Set<Integer> aliveTeams() {
@@ -947,6 +1038,53 @@ public final class BedWars extends JavaPlugin implements Listener {
     private void cancelTimeLimit() {
         if (timeLimit != null) timeLimit.cancel();
         timeLimit = null;
+        if (suddenDeath != null) suddenDeath.cancel();
+        suddenDeath = null;
+    }
+
+    /** Mort subite aux trois quarts de la partie (15 min sur 20). */
+    private long suddenDeathAt() { return duration() * 3 / 4; }
+
+    private void destroyBeds() {
+        if (!running) return;
+        savedBeds.forEach(state -> state.getBlock().setType(Material.AIR, false));
+        for (int i = 0; i < TEAMS.length; i++) brokenBeds.add(i);
+        broadcast("Mort subite : tous les lits sont détruits !");
+        for (UUID id : players.keySet()) {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null) continue;
+            title(p, Component.text("MORT SUBITE", NamedTextColor.DARK_RED),
+                    Component.text("Plus aucune réapparition", NamedTextColor.GRAY), 3000);
+            p.playSound(p, Sound.ENTITY_ENDER_DRAGON_GROWL, 1f, 1f);
+        }
+    }
+
+    /** Temps écoulé : le plus de joueurs en vie gagne, puis le plus de kills. */
+    private void timeUp() {
+        int best = -1;
+        int bestScore = -1;
+        boolean tie = false;
+        for (int team : aliveTeams()) {
+            int score = 0;
+            for (Map.Entry<UUID, Integer> entry : players.entrySet()) {
+                if (entry.getValue() != team) continue;
+                // un joueur en vie pèse toujours plus que tous les kills
+                if (!out.contains(entry.getKey())) score += 10_000;
+                score += kills.getOrDefault(entry.getKey(), 0);
+            }
+            if (score > bestScore) { best = team; bestScore = score; tie = false; }
+            else if (score == bestScore) tie = true;
+        }
+        if (best < 0 || tie) {
+            broadcast("Temps écoulé : égalité !");
+            stop();
+            return;
+        }
+        running = false;
+        cancelTimeLimit();
+        celebrate(best);
+        long game = startedAt;
+        Bukkit.getScheduler().runTaskLater(this, () -> { if (startedAt == game) stop(); }, 160L);
     }
 
     String placeholder(UUID id, String key) {
@@ -963,7 +1101,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             case "couleur" -> players.containsKey(id) ? "<" + COLORS[players.get(id)].asHexString() + ">" : "";
             case "etat" -> !players.containsKey(id) ? "-" : startedAt == 0 ? "attente" : "jeu";
             case "depart" -> secondsLeft > 0 ? secondsLeft + " s" : "en attente";
-            case "max" -> String.valueOf(TEAMS.length * getConfig().getInt("joueurs-par-equipe"));
+            case "max" -> String.valueOf(TEAMS.length * teamSize);
             case "equipecouleur" -> {
                 Integer t = players.get(id);
                 if (t == null) yield "-";
