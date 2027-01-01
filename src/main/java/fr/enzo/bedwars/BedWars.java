@@ -349,17 +349,16 @@ public final class BedWars extends JavaPlugin implements Listener {
         p.teleport(hub != null ? hub : p.getWorld().getSpawnLocation());
     }
 
-    @EventHandler
-    public void onEndClick(InventoryClickEvent e) {
-        if (!(e.getView().getTopInventory().getHolder() instanceof EndMenu)) return;
-        e.setCancelled(true);
-        if (!(e.getWhoClicked() instanceof Player p)) return;
-        if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.HUB) return;
-        p.closeInventory();
-        if (e.getRawSlot() == EndMenu.getConfig().getLocation("hub")) toHub(p);
-        else if (!players.containsKey(p.getUniqueId())) join(p);
-    }
-
+@EventHandler
+public void onEndClick(InventoryClickEvent e) {
+    if (!(e.getView().getTopInventory().getHolder() instanceof EndMenu)) return;
+    e.setCancelled(true);
+    if (!(e.getWhoClicked() instanceof Player p)) return;
+    if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.HUB) return;
+    p.closeInventory();
+    if (e.getRawSlot() == EndMenu.HUB) toHub(p);
+    else if (!players.containsKey(p.getUniqueId())) join(p);
+}
     private Location loc(String key) { return getConfig().getLocation("maps." + map + "." + key); }
 
     String editedMap(Player p) { return editing.getOrDefault(p.getUniqueId(), map); }
