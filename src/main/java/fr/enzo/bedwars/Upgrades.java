@@ -63,7 +63,7 @@ final class Upgrades implements InventoryHolder {
             if (SLOTS[i] != slot || levels[i] >= ALL.get(i).prices().length) continue;
             int price = ALL.get(i).prices()[levels[i]];
             if (Menu.count(player.getInventory(), Material.DIAMOND) < price) {
-                player.sendMessage(Component.text("[BedWars] Pas assez de diamants."));
+                BedWars.say(player, "Pas assez de diamants.");
                 player.playSound(player, Sound.ENTITY_VILLAGER_NO, 1f, 1f);
                 return null;
             }
