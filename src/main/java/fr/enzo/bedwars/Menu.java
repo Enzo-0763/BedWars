@@ -20,6 +20,13 @@ final class Menu {
     static boolean textures = true;
     private static final Key FONT = Key.key("bedwars", "gui");
 
+    private static final Key ICONS = Key.key("bedwars", "icons");
+
+    /** Icône du pack de textures, ou symbole simple si le pack est désactivé. */
+    static Component glyph(String texture, String fallback, NamedTextColor color) {
+        return textures ? Component.text(texture, NamedTextColor.WHITE).font(ICONS) : Component.text(fallback, color);
+    }
+
     /** Fond dessiné derrière le menu : recul de 8, image, puis retour au début du titre. */
     static Component title(String glyph, Component text) {
         if (!textures) return text;
