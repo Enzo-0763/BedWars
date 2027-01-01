@@ -17,6 +17,10 @@ import org.bukkit.inventory.meta.FireworkMeta;
 import io.papermc.paper.scoreboard.numbers.NumberFormat;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextReplacementConfig;
+import net.kyori.adventure.text.event.ClickEvent;
+import java.io.File;
+import java.io.IOException;
+import org.bukkit.configuration.file.YamlConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
@@ -112,6 +116,9 @@ public final class BedWars extends JavaPlugin implements Listener {
     private BukkitTask countdown;
     private BukkitTask timeLimit;
     private BukkitTask suddenDeath;
+    private static final int XP_PER_LEVEL = 200;
+    private final Map<UUID, Integer> xp = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> bedsBroken = new HashMap<>();
     // coffres virtuels : recréés à chaque partie, rien n'est écrit dans le monde
     private final Map<Integer, Inventory> teamChests = new HashMap<>();
     private final Map<UUID, Inventory> enderChests = new HashMap<>();
@@ -121,6 +128,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        loadXp();
         menuKey = new NamespacedKey(this, "menu");
         teamSize = Math.max(1, Math.min(4, getConfig().getInt("joueurs-par-equipe", 1)));
         Menu.textures = getConfig().getBoolean("menus-textures", true);
@@ -190,7 +198,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             return true;
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
-        boolean admin = sub.equals("setlobby") || sub.equals("setspawn") || sub.equals("setbed") || sub.equals("setgen") || sub.equals("setshop") || sub.equals("setupgrade") || sub.equals("cleargens") || sub.equals("clearshops") || sub.equals("start") || sub.equals("stop");
+        boolean admin = sub.equals("setlobby") || sub.equals("setspawn") || sub.equals("setbed") || sub.equals("setgen") || sub.equals("setshop") || sub.equals("sethub") || sub.equals("setupgrade") || sub.equals("cleargens") || sub.equals("clearshops") || sub.equals("start") || sub.equals("stop");
         if (admin && !p.hasPermission("bedwars.admin")) { say(p, "Réservé aux admins."); return true; }
         switch (sub) {
             case "setlobby" -> save(p, "lobby");
@@ -217,6 +225,9 @@ public final class BedWars extends JavaPlugin implements Listener {
             case "clearshops" -> { getConfig().set("boutiques", null); getConfig().set("ameliorations", null); saveConfig(); say(p, "Boutiques supprimées."); }
             case "join" -> join(p);
             case "menu" -> openModes(p);
+            case "sethub" -> save(p, "hub");
+            case "rejouer" -> { if (players.containsKey(p.getUniqueId())) say(p, "Tu es déjà inscrit."); else join(p); }
+            case "hub" -> toHub(p);
             case "leave" -> leave(p);
             case "start" -> { if (running || players.isEmpty()) say(p, "Impossible de lancer."); else start(); }
             case "stop" -> stop();
@@ -230,7 +241,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         boolean admin = sender.hasPermission("bedwars.admin");
         List<String> options = List.of();
         if (args.length == 1)
-            options = admin ? List.of("menu", "join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("menu", "join", "leave");
+            options = admin ? List.of("menu", "hub", "rejouer", "sethub", "join", "leave", "setlobby", "setspawn", "setbed", "setgen", "setshop", "setupgrade", "cleargens", "clearshops", "start", "stop") : List.of("menu", "hub", "rejouer", "join", "leave");
         else if (args.length == 2 && admin && (args[0].equalsIgnoreCase("setspawn") || args[0].equalsIgnoreCase("setbed")))
             options = List.of(TEAMS);
         else if (args.length == 2 && admin && args[0].equalsIgnoreCase("setgen"))
@@ -261,6 +272,70 @@ public final class BedWars extends JavaPlugin implements Listener {
         p.playSound(p, ender ? Sound.BLOCK_ENDER_CHEST_OPEN : Sound.BLOCK_CHEST_OPEN, 1f, 1f);
     }
 
+    private int playerLevel(UUID id) { return 1 + xp.getOrDefault(id, 0) / XP_PER_LEVEL; }
+
+    private File xpFile() { return new File(getDataFolder(), "data.yml"); }
+
+    private void loadXp() {
+        var section = YamlConfiguration.loadConfiguration(xpFile()).getConfigurationSection("xp");
+        if (section != null) section.getKeys(false).forEach(k -> xp.put(UUID.fromString(k), section.getInt(k)));
+    }
+
+    private void saveXp() {
+        YamlConfiguration data = new YamlConfiguration();
+        xp.forEach((id, value) -> data.set("xp." + id, value));
+        try { data.save(xpFile()); }
+        catch (IOException ex) { getLogger().severe("XP non sauvegardée : " + ex.getMessage()); }
+    }
+
+    /** XP de fin de partie : 20 pour avoir joué, 10 par kill, 30 par lit, 100 pour la victoire. */
+    private void reward(int winner) {
+        if (players.size() < 2) return; // pas d'XP en test solo
+        players.forEach((id, team) -> {
+            int gain = 20 + 10 * kills.getOrDefault(id, 0) + 30 * bedsBroken.getOrDefault(id, 0)
+                    + (team == winner ? 100 : 0);
+            int before = playerLevel(id);
+            xp.merge(id, gain, Integer::sum);
+            Player p = Bukkit.getPlayer(id);
+            if (p == null) return;
+            say(p, "+" + gain + " XP (niveau " + playerLevel(id) + ")");
+            if (playerLevel(id) > before) {
+                title(p, Component.text("★ Niveau " + playerLevel(id), NamedTextColor.YELLOW),
+                        Component.text("Niveau supérieur !", NamedTextColor.GRAY), 2500);
+                p.playSound(p, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.4f);
+            }
+        });
+        saveXp();
+    }
+
+    private void showEndMenu(UUID id) {
+        Player p = Bukkit.getPlayer(id);
+        if (p == null || players.containsKey(id)) return;
+        p.openInventory(new EndMenu(playerLevel(id), xp.getOrDefault(id, 0) % XP_PER_LEVEL, XP_PER_LEVEL).getInventory());
+        // boutons dans le chat, au cas où le menu est fermé
+        p.sendMessage(Component.text("[▶ Rejouer]  ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                .clickEvent(ClickEvent.runCommand("/bw rejouer"))
+                .append(Component.text("[⌂ Lobby]", NamedTextColor.RED, TextDecoration.BOLD)
+                        .clickEvent(ClickEvent.runCommand("/bw hub"))));
+    }
+
+    private void toHub(Player p) {
+        if (players.containsKey(p.getUniqueId())) leave(p);
+        Location hub = getConfig().getLocation("hub");
+        p.teleport(hub != null ? hub : p.getWorld().getSpawnLocation());
+    }
+
+    @EventHandler
+    public void onEndClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof EndMenu)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        if (e.getRawSlot() != EndMenu.REPLAY && e.getRawSlot() != EndMenu.HUB) return;
+        p.closeInventory();
+        if (e.getRawSlot() == EndMenu.HUB) toHub(p);
+        else if (!players.containsKey(p.getUniqueId())) join(p);
+    }
+
     private void openModes(Player p) {
         if (players.containsKey(p.getUniqueId())) { say(p, "Tu es déjà inscrit (/bw leave pour changer)."); return; }
         p.openInventory(new Modes(teamSize, players.size(), startedAt > 0).getInventory());
@@ -282,7 +357,10 @@ public final class BedWars extends JavaPlugin implements Listener {
     }
 
     @EventHandler
-    public void onJoinServer(PlayerJoinEvent e) { giveCompass(e.getPlayer()); }
+    public void onJoinServer(PlayerJoinEvent e) {
+        giveCompass(e.getPlayer());
+        resetName(e.getPlayer());
+    }
 
     @EventHandler
     public void onCompass(PlayerInteractEvent e) {
@@ -324,7 +402,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         players.put(p.getUniqueId(), team);
         Component name = Component.text(p.getName(), COLORS[team]);
         p.displayName(name);
-        p.playerListName(name);
+        p.playerListName(Component.text("★" + playerLevel(p.getUniqueId()) + " ", NamedTextColor.YELLOW).append(name));
         Scoreboard board = Bukkit.getScoreboardManager().getMainScoreboard();
         Team colored = board.getTeam("bw_" + TEAMS[team]);
         if (colored == null) colored = board.registerNewTeam("bw_" + TEAMS[team]);
@@ -365,9 +443,10 @@ public final class BedWars extends JavaPlugin implements Listener {
         }
     }
 
-    private static void resetName(Player p) {
+    private void resetName(Player p) {
         p.displayName(null);
-        p.playerListName(null);
+        p.playerListName(Component.text("★" + playerLevel(p.getUniqueId()) + " ", NamedTextColor.YELLOW)
+                .append(Component.text(p.getName(), NamedTextColor.WHITE)));
         Team colored = Bukkit.getScoreboardManager().getMainScoreboard().getEntryTeam(p.getName());
         if (colored != null && colored.getName().startsWith("bw_")) colored.removeEntry(p.getName());
     }
@@ -421,6 +500,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         for (int[] team : upgrades) Arrays.fill(team, 0);
         teamChests.clear();
         enderChests.clear();
+        bedsBroken.clear();
         lastHits.clear();
         clearItems();
         gear.clear();
@@ -458,6 +538,8 @@ public final class BedWars extends JavaPlugin implements Listener {
 
     private void stop() {
         boolean played = startedAt > 0;
+        List<UUID> finished = played ? new ArrayList<>(players.keySet()) : List.of();
+        if (played) Bukkit.getScheduler().runTaskLater(this, () -> finished.forEach(this::showEndMenu), 20L);
         if (played) clearItems();
         cancelCountdown();
         cancelTimeLimit();
@@ -508,6 +590,7 @@ public final class BedWars extends JavaPlugin implements Listener {
             if (i == team) { e.setCancelled(true); say(e.getPlayer(), "C'est ton lit !"); return; }
             e.setDropItems(false);
             brokenBeds.add(i);
+            bedsBroken.merge(e.getPlayer().getUniqueId(), 1, Integer::sum);
             broadcast("Le lit " + TEAMS[i] + " a été détruit par " + e.getPlayer().getName() + " !");
             int broken = i;
             String breaker = e.getPlayer().getName();
@@ -1020,6 +1103,7 @@ public final class BedWars extends JavaPlugin implements Listener {
     }
 
     private void celebrate(int team) {
+        reward(team);
         broadcast("L'équipe " + TEAMS[team] + " gagne !");
         players.forEach((id, t) -> {
             Player p = Bukkit.getPlayer(id);
@@ -1131,6 +1215,7 @@ public final class BedWars extends JavaPlugin implements Listener {
         }
         if (best < 0 || tie) {
             broadcast("Temps écoulé : égalité !");
+            reward(-1);
             stop();
             return;
         }
@@ -1170,6 +1255,8 @@ public final class BedWars extends JavaPlugin implements Listener {
                 // points de vie sur 20, absorption comprise
                 yield String.valueOf((int) Math.ceil(target.getHealth() + target.getAbsorptionAmount()));
             }
+            case "niveau" -> String.valueOf(playerLevel(id));
+            case "xp" -> String.valueOf(xp.getOrDefault(id, 0) % XP_PER_LEVEL);
             case "equipe" -> players.containsKey(id) ? TEAMS[players.get(id)] : "-";
             default -> null;
         };
